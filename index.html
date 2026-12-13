@@ -1,4 +1,4 @@
-﻿<!doctype html>
+<!doctype html>
 <html lang="pt-BR">
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
@@ -13,7 +13,11 @@
         </div>
       </aside>
       <form id="access">
-        <img class="brand" src="logo.jpg" alt="Comunidade Católica Shalom" />
+        <img
+          class="brand"
+          src="logo-colorida.png"
+          alt="Comunidade Católica Shalom"
+        />
         <h2>Gestão financeira</h2>
         <p>Entre para acessar o sistema.</p>
         <label
@@ -30,11 +34,20 @@
             autocomplete="current-password"
             required
         /></label>
+        <label id="newLabel" hidden
+          >Nova senha do Admin Geral (mínimo 12 caracteres)
+          <input
+            type="password"
+            name="newPassword"
+            disabled
+            autocomplete="new-password"
+            minlength="12"
+            maxlength="72"
+        /></label>
         <p role="alert" id="error"></p>
         <button>Entrar →</button>
-        <button hidden type="button" id="exportData">
-          Exportar dados antigos
-        </button>
+        <button type="button" id="recover">Recuperar senha</button>
+        <p id="recoveryStatus" role="status"></p>
       </form>
     </section>
     <section id="panel" hidden>
@@ -43,8 +56,7 @@
         <nav>
           <button id="admin">Admin Geral</button
           ><button id="cash">Fluxo de caixa</button
-          ><button id="stock">Estoque</button
-          ><button id="sales">Vendas</button>
+          ><button id="stock">Estoque</button><button id="sales">Vendas</button>
           <button id="accounts">Acessos</button>
         </nav>
         <button id="logout">Sair ↗</button>
@@ -154,21 +166,17 @@
             </p>
             <form id="password" class="trade">
               <label
-                >Nova senha<input
+                >Nova senha (4 dígitos)<input
                   type="password"
                   name="password"
-                  minlength="10"
-                  maxlength="128"
+                  inputmode="numeric"
+                  pattern="[0-9]{4}"
+                  minlength="4"
+                  maxlength="4"
                   autocomplete="new-password"
                   required /></label
               ><button>Definir senha</button>
             </form>
-            <h3>Importar caixa antigo</h3>
-            <p>
-              Disponível com o caixa e estoque vazios. Abra o index.html local
-              no navegador usado antes e exporte o arquivo.
-            </p>
-            <input id="importFile" type="file" accept=".json" />
           </article>
           <article id="team">
             <h3 id="count"></h3>
@@ -179,14 +187,31 @@
                   name="email"
                   required /></label
               ><label
-                >Senha (mínimo 10 caracteres)<input
+                >Senha (4 dígitos)<input
                   type="password"
                   name="password"
                   required
-                  minlength="10"
-                  maxlength="128"
+                  inputmode="numeric"
+                  pattern="[0-9]{4}"
+                  minlength="4"
+                  maxlength="4"
                   autocomplete="new-password" /></label
               ><button>Criar vendedor</button>
+            </form>
+            <form id="resetVendor" class="trade" hidden>
+              <label>Vendedor<input name="email" readonly /></label>
+              <label
+                >Nova senha (4 dígitos)<input
+                  type="password"
+                  name="password"
+                  inputmode="numeric"
+                  pattern="[0-9]{4}"
+                  maxlength="4"
+                  autocomplete="new-password"
+                  required
+              /></label>
+              <button>Salvar senha</button
+              ><button type="reset">Cancelar</button>
             </form>
             <div id="vendors"></div>
           </article>

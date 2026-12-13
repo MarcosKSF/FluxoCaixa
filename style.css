@@ -340,3 +340,6 @@ h1 {
 @media (max-width: 560px) {
   #receive { grid-template-columns: minmax(0, 1fr); }
 }
+
+#access #recover { background:transparent; color:var(--blue); }
+#recoveryStatus:empty {display:none}

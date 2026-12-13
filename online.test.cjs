@@ -1,0 +1,118 @@
+const { PGlite } = require("@electric-sql/pglite");
+const { pgcrypto } = require("@electric-sql/pglite/contrib/pgcrypto");
+const db = new PGlite({ extensions: { pgcrypto } });
+const assert = require("assert/strict");
+async function test() {
+  await db.exec(
+    "create role anon;create role authenticated;create role service_role;",
+  );
+  await db.exec(
+    require("fs")
+      .readFileSync("online.sql", "utf8")
+      .replace(/^\uFEFF/, ""),
+  );
+  await db.exec(
+    "insert into shalom.accounts(email,role,password_hash) values('admin@exemplo.com','geral',extensions.crypt('teste-ficticio',extensions.gen_salt('bf',6)))",
+  );
+  async function api(action, body = {}, id = "a") {
+    return (
+      await db.query("select public.shalom_api($1,$2,$3,'ip') as data", [
+        action,
+        JSON.stringify(body),
+        id,
+      ])
+    ).rows[0].data;
+  }
+  const password = "0007";
+  await api("login", {
+    email: "admin@exemplo.com",
+    password: "teste-ficticio",
+  });
+  await assert.rejects(api("password", { password: "a123" }));
+  await api("password", { password });
+  await api("login", { email: "adminvendas@exemplo.com", password }, "b");
+  await api("create", { email: "v@teste.com", password }, "b");
+  await api("login", { email: "v@teste.com", password }, "c");
+  const item = { name: "Teste", price: 200, quantity: 1 };
+  assert.equal((await api("receive", item, "c")).status, 403);
+  await api("receive", item, "b");
+  await api("sell", item, "c");
+  await assert.rejects(api("sell", item, "b"), /Estoque/);
+  assert.equal((await api("state")).state.entries[0].value, 200);
+  await api("resetVendor", { email: "v@teste.com", password: "0070" }, "b");
+  assert.equal((await api("state", {}, "c")).status, 401);
+  await api("login", { email: "v@teste.com", password: "0070" }, "c");
+  assert.equal((await api("state", {}, "c")).state.entries.length, 1);
+  await api("remove", { email: "v@teste.com" }, "b");
+  assert.equal((await api("state", {}, "c")).status, 401);
+  const worker = require("./build/worker.js").default;
+  const email = "admin@exemplo.com";
+  // Simula o transporte HTTP sem usar credenciais ou enviar mensagens.
+  const delivered = [];
+  global.fetch = async (url, opts) => {
+    const b = JSON.parse(opts.body);
+    if (url === "https://api.resend.com/emails") {
+      assert.deepEqual(b.to, ["maceio@comshalom.org"]);
+      delivered.push(b.text.match(/[a-f0-9]{64}/)[0]);
+      return Response.json({});
+    }
+    return Response.json(await api(b.action, b.body, b.session_key));
+  };
+  async function web(action, data) {
+    const response = await worker.fetch(
+      new Request("https://test.local/api/" + action, {
+        method: "POST",
+        headers: {
+          origin: "https://test.local",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(data),
+      }),
+      { SUPABASE_KEY: "mock", RESEND_API_KEY: "mock" },
+    );
+    assert.equal(response.status, 200);
+    return response.json();
+  }
+  await web("recover", { email: "outro@example.org" });
+  assert.equal(delivered.length, 0);
+  await web("recover", { email, to: "outro@example.org" });
+  await web("recover", { email });
+  assert.equal(delivered.length, 1);
+  await db.exec(
+    "update shalom.recovery set created=now()-interval '16 minutes'",
+  );
+  assert.equal(
+    (await api("login", { email, password: delivered[0] }, "t")).status,
+    401,
+  );
+  await web("recover", { email });
+  const temporary = delivered[1];
+  assert.equal(
+    (await web("login", { email, password: temporary })).resetRequired,
+    true,
+  );
+  await web("login", {
+    email,
+    password: temporary,
+    newPassword: "nova-123456789",
+  });
+  assert.equal((await api("state", {}, "a")).status, 401);
+  assert.equal(
+    (await api("login", { email, password: temporary }, "t")).status,
+    401,
+  );
+  await web("login", { email, password: "nova-123456789" });
+  console.log(
+    "OK PostgreSQL e Worker: permissões, venda, recuperação e expiração",
+  );
+}
+const originalFetch = global.fetch;
+test()
+  .catch((e) => {
+    console.error(e.message, e.where);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    global.fetch = originalFetch;
+    await db.close();
+  });

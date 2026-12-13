@@ -9,6 +9,7 @@ const money = (cents: number) =>
 type Role = "geral" | "adminvendas" | "vendedor";
 type Page = "admin" | "cash" | "stock" | "sales" | "accounts";
 type View = {
+  resetRequired?: boolean;
   role: Role;
   email: string;
   state: Ledger;
@@ -97,7 +98,16 @@ function applyState(view: View) {
       if (confirm("Revogar acesso de " + v.email + "?"))
         send("remove", v, "Acesso revogado.");
     };
-    row.append(v.email, button);
+    const change = document.createElement("button");
+    change.textContent = "Alterar senha";
+    change.onclick = () => {
+      const form = $<HTMLFormElement>("#resetVendor");
+      form.reset();
+      input("#resetVendor [name=email]").value = v.email;
+      form.hidden = false;
+      input("#resetVendor [name=password]").focus();
+    };
+    row.append(v.email, change, button);
     $("#vendors").append(row);
   }
 }
@@ -129,7 +139,10 @@ async function send(action: string, data: object, message: string) {
   }
 }
 $("#accounts").onclick = () => navigate("accounts");
-for (const action of ["create", "password"]) {
+$("#resetVendor").onreset = () => {
+  $("#resetVendor").hidden = true;
+};
+for (const action of ["create", "password", "resetVendor"]) {
   $("#" + action).onsubmit = async (e) => {
     e.preventDefault();
     const form = e.target as HTMLFormElement;
@@ -139,30 +152,14 @@ for (const action of ["create", "password"]) {
         Object.fromEntries(new FormData(form)),
         action === "password"
           ? "Senha do AdminVendas atualizada."
-          : "Vendedor criado.",
+          : action === "create"
+            ? "Vendedor criado."
+            : "Senha do vendedor atualizada.",
       )
     )
       form.reset();
   };
 }
-input("#importFile").onchange = async () => {
-  const field = input("#importFile"),
-    file = field.files?.[0];
-  if (!file) return;
-  try {
-    if (confirm("Importar estoque e caixa deste arquivo?"))
-      await send(
-        "import",
-        { ledger: JSON.parse(await file.text()) },
-        "Dados importados.",
-      );
-  } catch {
-    alert("Arquivo inválido.");
-  } finally {
-    field.value = "";
-  }
-};
-
 function line(parent: string, left: string, right: string) {
   const row = document.createElement("div");
   row.className = "row";
@@ -333,11 +330,51 @@ function renderFinance() {
   }
 }
 
+const newPassword = input("#access [name=newPassword]");
+function resetMode(enabled: boolean) {
+  $("#newLabel").hidden = !enabled;
+  newPassword.disabled = !enabled;
+  newPassword.required = enabled;
+  newPassword.value = "";
+  $("#access button").textContent = enabled
+    ? "Salvar nova senha e entrar"
+    : "Entrar →";
+}
+const recoverButton = $<HTMLButtonElement>("#recover");
+input("#access [name=email]").oninput = input(
+  "#access [name=password]",
+).oninput = () => {
+  if (!newPassword.disabled) resetMode(false);
+};
+recoverButton.onclick = async () => {
+  const address = input("#access [name=email]");
+  if (!address.reportValidity()) return;
+  recoverButton.disabled = true;
+  $("#error").textContent = "";
+  $("#recoveryStatus").textContent = "Solicitando recuperação…";
+  try {
+    await api("recover", { email: address.value.trim() });
+    $("#recoveryStatus").textContent =
+      "Se o e-mail for do Admin Geral, consulte a caixa de recuperação. Use a senha temporária no login em até 15 minutos.";
+  } catch (err) {
+    $("#recoveryStatus").textContent = (err as Error).message;
+  } finally {
+    recoverButton.disabled = false;
+  }
+};
 $("#access").onsubmit = async (e) => {
   e.preventDefault();
   const form = e.target as HTMLFormElement;
   try {
-    await api("login", Object.fromEntries(new FormData(form)));
+    const result = await api("login", Object.fromEntries(new FormData(form)));
+    $("#error").textContent = "";
+    $("#recoveryStatus").textContent = "";
+    if (result.resetRequired) {
+      resetMode(true);
+      newPassword.focus();
+      return;
+    }
+    resetMode(false);
     form.reset();
     $("#error").textContent = "";
     applyState(await api("state", {}));
@@ -357,20 +394,7 @@ if (location.protocol === "file:") {
   $("#error").textContent =
     "Inicie o servidor com npm start e abra http://127.0.0.1:3030";
   $("#access button").setAttribute("disabled", "");
-  $("#exportData").hidden = false;
-  $("#exportData").onclick = () => {
-    const raw =
-      localStorage.getItem("vertice.ledger.v2") ||
-      JSON.stringify({
-        products: [],
-        entries: JSON.parse(localStorage.getItem("vertice.entries.v1") || "[]"),
-      });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
-    a.download = "caixa-antigo.json";
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-  };
+  $("#recover").hidden = true;
 } else {
   refresh();
   setInterval(() => {

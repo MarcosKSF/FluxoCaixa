@@ -12,9 +12,9 @@ Mantenha o terminal aberto. No primeiro início, guarde a senha aleatória exibi
 2. AdminVendas gerencia estoque, registra vendas e cadastra até cinco vendedores ativos em Acessos. Revogar um acesso libera a vaga e encerra suas sessões.
 3. Cada vendedor registra vendas e vê seu histórico. O saldo é compartilhado. O servidor valida cada venda e as telas consultam alterações a cada dois segundos.
 
-## Dados antigos
+## Recuperação do Admin Geral
 
-No computador e navegador anteriores, abra o index.html local e clique em Exportar dados antigos. Entre pelo endereço do servidor como Admin Geral e selecione o arquivo em Acessos. Importe uma única base conferida com estoque e caixa vazios. O arquivo pode conter lançamentos demonstrativos. Não há fusão de vários navegadores. Guarde a cópia original em local protegido.
+O envio fica desativado até configurar RESEND_API_KEY no ambiente do servidor. RECOVERY_FROM é opcional para um remetente verificado. O destinatário é fixo em maceio@comshalom.org. Senhas temporárias locais expiram em 15 minutos ou ao reiniciar. A senha antiga só muda após a confirmação.
 
 ## Vários dispositivos
 
@@ -29,4 +29,4 @@ Abra o endereço exibido em todos os aparelhos da rede. A porta 3030 precisa est
 
 O arquivo caixa.sqlite contém contas e lançamentos. Com o servidor parado, faça cópias de segurança e proteja o acesso à pasta. Não apague o banco para trocar senhas. Sessões expiram em oito horas ou ao reiniciar. O recurso node:sqlite ainda é experimental no Node 22.17.
 
-npm.cmd test compila o projeto e roda os testes de regras de negócio e API. Os testes usam SQLite em memória. Edite app.ts, sales.ts e server.ts e rode npm.cmd run build antes de reiniciar.
+npm.cmd test compila o projeto e roda os testes de regras de negócio e API. Os testes usam SQLite e PostgreSQL (PGlite) em memória. O teste do Worker simula as chamadas ao Supabase e ao Resend, sem disparar e-mails. Consulte [ONLINE.md](ONLINE.md) para a publicação. Edite app.ts, sales.ts e server.ts e rode npm.cmd run build antes de reiniciar.

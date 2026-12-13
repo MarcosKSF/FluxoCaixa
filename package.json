@@ -2,11 +2,12 @@
   "name": "vertice-caixa",
   "private": true,
   "scripts": {
-    "build": "tsc && tsc -p tsconfig.server.json",
+    "build": "tsc && tsc -p tsconfig.server.json && tsc -p tsconfig.worker.json",
     "start": "node build/server.js",
-    "test": "npm run build && tsc -p tsconfig.test.json && node build/test.js && node server.test.cjs"
+    "test": "npm run build && tsc -p tsconfig.test.json && node build/test.js && node server.test.cjs && node online.test.cjs"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
     "@types/node": "22.15.30",
     "typescript": "5.8.3"
   }

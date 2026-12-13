@@ -9,3 +9,8 @@ app.js
 *.sqlite3
 *.db
 *.log
+.wrangler/
+.dev.vars*
+*.dpapi
+worker-secrets.json
+supabase/.temp/

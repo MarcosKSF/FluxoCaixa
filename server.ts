@@ -1,4 +1,4 @@
-﻿const http = require("node:http") as typeof import("node:http");
+const http = require("node:http") as typeof import("node:http");
 const { DatabaseSync } = require("node:sqlite") as typeof import("node:sqlite");
 const cryptoApi = require("node:crypto") as typeof import("node:crypto");
 const fs = require("node:fs") as typeof import("node:fs");
@@ -10,9 +10,23 @@ const db = new DatabaseSync(
 db.exec(`CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,role TEXT,hash TEXT);
 CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, data TEXT, revision INTEGER);
 INSERT OR IGNORE INTO ledger VALUES(1,'{"products":[],"entries":[]}',0);`);
+// A versão inicial usava o salt como identificador. Copiá-lo uma vez mantém
+// os vínculos existentes sem alterar vendas antigas quando a senha mudar.
+if (
+  !db
+    .prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='account_id'")
+    .get()
+) {
+  db.exec(`BEGIN IMMEDIATE;
+ ALTER TABLE users ADD COLUMN account_id TEXT;
+ UPDATE users SET account_id=substr(hash,1,instr(hash,':')-1);
+ CREATE UNIQUE INDEX users_account_id ON users(account_id);
+ COMMIT;`);
+}
 const general = "admin@exemplo.com",
   manager = "adminvendas@exemplo.com";
 type Account = {
+  account_id: string;
   email: string;
   role: "geral" | "adminvendas" | "vendedor";
   hash: string;
@@ -33,11 +47,9 @@ if (!user(general)) {
     process.env.CAIXA_INITIAL_PASSWORD ||
     cryptoApi.randomBytes(15).toString("base64url");
   if (password.length < 10) throw Error("Senha inicial curta.");
-  db.prepare("INSERT INTO users VALUES(?,?,?)").run(
-    general,
-    "geral",
-    hash(password),
-  );
+  db.prepare(
+    "INSERT INTO users(email,role,hash,account_id) VALUES(?,?,?,?)",
+  ).run(general, "geral", hash(password), cryptoApi.randomUUID());
   if (!process.env.CAIXA_INITIAL_PASSWORD)
     console.log(
       "Guarde sua senha de administrador geral agora. Ela aparece apenas nesta primeira execução.",
@@ -61,7 +73,10 @@ function textField(value: unknown, max = 100) {
 }
 function manual(data: Entry): Entry {
   if (
+    typeof data.date !== "string" ||
     !/^\d{4}-\d{2}-\d{2}$/.test(data.date) ||
+    !Number.isFinite(Date.parse(data.date)) ||
+    new Date(data.date).toISOString().slice(0, 10) !== data.date ||
     !Number.isSafeInteger(data.value) ||
     !data.value
   )
@@ -73,32 +88,6 @@ function manual(data: Entry): Entry {
     value: data.value,
     id: cryptoApi.randomUUID(),
   };
-}
-function migrate(old: Ledger): Ledger {
-  const products: Product[] = [];
-  for (const p of old.products) {
-    const name = textField(p.name, 60);
-    validateUnits(p.price);
-    if (
-      !Number.isSafeInteger(p.stock) ||
-      p.stock < 0 ||
-      products.some((i) => i.name.toLowerCase() === name.toLowerCase())
-    )
-      fail("Estoque inválido.");
-    products.push({ name, price: p.price, stock: p.stock });
-  }
-  const entries = old.entries.map((e) => {
-    const item = manual(e);
-    if (e.sale) {
-      const { quantity, price, product } = e.sale;
-      validateUnits(quantity);
-      validateUnits(price);
-      if (quantity * price !== item.value) fail("Venda inválida.");
-      item.sale = { quantity, price, product: textField(product, 60) };
-    }
-    return item;
-  });
-  return { products, entries };
 }
 function vendors() {
   return db
@@ -119,7 +108,7 @@ type Payload = {
   quantity: number;
   id: string;
   entry: Entry;
-  ledger: Ledger;
+  newPassword?: string;
   revision: number;
 };
 // O bloqueio é adquirido antes da leitura. Duas vendas nunca usam o mesmo saldo inicial.
@@ -141,7 +130,7 @@ function change(action: string, b: Payload, account: Account) {
       );
       next.entries[0].seller = account.email;
       // Um e-mail reutilizado após a revogação não herda as vendas da conta anterior.
-      next.entries[0].sellerId = account.hash.split(":")[0];
+      next.entries[0].sellerId = account.account_id;
       next.entries[0].id = cryptoApi.randomUUID();
     } else if (action === "receive" && account.role !== "vendedor") {
       next = receive(state, textField(b.name, 60), b.price, b.quantity);
@@ -151,26 +140,22 @@ function change(action: string, b: Payload, account: Account) {
       if (!b.id || !state.entries.some((e) => e.id === b.id && !e.sale))
         fail("Lançamento indisponível.");
       next = { ...state, entries: state.entries.filter((e) => e.id !== b.id) };
-    } else if (action === "import" && isGeneral) {
-      if (current.revision && (state.entries.length || state.products.length))
-        fail("O caixa já possui dados.");
-      next = migrate(b.ledger);
     } else if (action === "remove" && account.role === "adminvendas") {
       if (user(b.email)?.role !== "vendedor") fail("Vendedor inválido.");
       db.prepare("DELETE FROM users WHERE email=?").run(b.email);
       revoke(b.email);
     } else if (
       (action === "password" && isGeneral) ||
-      (action === "create" && account.role === "adminvendas")
+      ((action === "create" || action === "resetVendor") &&
+        account.role === "adminvendas")
     ) {
       const email =
         action === "password" ? manager : textField(b.email, 180).toLowerCase();
-      if (
-        typeof b.password !== "string" ||
-        b.password.trim().length < 10 ||
-        b.password.length > 128
-      )
-        fail("Use uma senha de 10 a 128 caracteres.");
+      // O PIN é texto para manter os zeros iniciais.
+      if (typeof b.password !== "string" || !/^[0-9]{4}$/.test(b.password))
+        fail("Use exatamente 4 dígitos.");
+      if (action === "resetVendor" && user(email)?.role !== "vendedor")
+        fail("Vendedor inválido.");
       if (action === "create") {
         if (vendors().length >= 5) fail("Limite de cinco vendedores atingido.");
         if (
@@ -180,10 +165,15 @@ function change(action: string, b: Payload, account: Account) {
         )
           fail("E-mail inválido ou já utilizado.");
       }
-      db.prepare("INSERT OR REPLACE INTO users VALUES(?,?,?)").run(
+      // Apenas uma conta nova recebe outro identificador, mesmo se o e-mail for reutilizado.
+      db.prepare(
+        `INSERT INTO users(email,role,hash,account_id) VALUES(?,?,?,?)
+ ON CONFLICT(email) DO UPDATE SET hash=excluded.hash`,
+      ).run(
         email,
         action === "password" ? "adminvendas" : "vendedor",
         hash(b.password),
+        cryptoApi.randomUUID(),
       );
       revoke(email);
     } else fail("Acesso negado.", 403);
@@ -200,10 +190,43 @@ const assets: Record<string, string> = {
   "index.html": "text/html",
   "app.js": "text/javascript",
   "style.css": "text/css",
-  "logo.jpg": "image/jpeg",
+  "logo-colorida.png": "image/png",
   "logo.png": "image/png",
   "ressuscitado.jpg": "image/jpeg",
 };
+// A senha temporária só autoriza a troca. A senha atual continua válida até a confirmação.
+const recovery = new Map<string, number>();
+let nextRequest = 0;
+async function requestRecovery(address: string) {
+  if (!process.env.RESEND_API_KEY)
+    fail("Envio de e-mail ainda não configurado.", 503);
+  if (address !== general || Date.now() < nextRequest) return;
+  nextRequest = Date.now() + 300000;
+  for (const [key, end] of recovery)
+    if (end <= Date.now()) recovery.delete(key);
+  const code = cryptoApi.randomBytes(18).toString("hex");
+  const key = cryptoApi.createHash("sha256").update(code).digest("hex");
+  const response = await fetch("https://api.resend.com/emails", {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + process.env.RESEND_API_KEY,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      from: process.env.RECOVERY_FROM || "onboarding@resend.dev",
+      to: ["maceio@comshalom.org"],
+      subject: "Shalom · Recuperação do Admin Geral local",
+      text:
+        "Senha temporária do sistema local: " +
+        code +
+        "\nUse no login do Admin Geral em até 15 minutos e defina uma nova senha. Se não pediu, ignore este e-mail.",
+    }),
+    signal: AbortSignal.timeout(7000),
+  });
+  if (!response.ok)
+    fail("Falha no envio. Tente novamente em cinco minutos.", 503);
+  recovery.set(key, Date.now() + 900000);
+}
 const server = http.createServer(async (req, res) => {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("X-Frame-Options", "DENY");
@@ -231,12 +254,19 @@ const server = http.createServer(async (req, res) => {
     req.setEncoding("utf8");
     for await (const chunk of req) {
       raw += chunk;
-      if (raw.length > 4000000) fail("Arquivo muito grande.");
+      if (raw.length > 10000) fail("Arquivo muito grande.");
     }
     const b: Payload = JSON.parse(raw);
+    if (!b || typeof b !== "object" || Array.isArray(b))
+      fail("Dados inválidos.");
     const token =
       req.headers.cookie?.match(/(?:^|; *)caixa=([a-f0-9]+)/)?.[1] || "";
     const session = sessions.get(token);
+    if (action === "recover") {
+      await requestRecovery(textField(b.email, 180).toLowerCase());
+      res.end("{}");
+      return;
+    }
     if (action === "login") {
       const ip = req.socket.remoteAddress || "";
       const prior = attempts.get(ip);
@@ -248,6 +278,35 @@ const server = http.createServer(async (req, res) => {
       if (counter.count >= 15)
         fail("Aguarde um minuto para tentar novamente.", 429);
       const account = user(textField(b.email, 180).toLowerCase());
+      if (account?.role === "geral" && typeof b.password === "string") {
+        const key = cryptoApi
+          .createHash("sha256")
+          .update(b.password)
+          .digest("hex");
+        if ((recovery.get(key) ?? 0) > Date.now()) {
+          if (b.newPassword === undefined) {
+            res.end(JSON.stringify({ resetRequired: true }));
+            return;
+          }
+          if (
+            typeof b.newPassword !== "string" ||
+            b.newPassword.trim().length < 12 ||
+            Buffer.byteLength(b.newPassword) > 72 ||
+            b.newPassword === b.password
+          )
+            fail(
+              "Escolha outra senha com pelo menos 12 caracteres e até 72 bytes.",
+            );
+          db.prepare("UPDATE users SET hash=? WHERE email=?").run(
+            hash(b.newPassword),
+            general,
+          );
+          recovery.clear();
+          revoke(general);
+          account.hash = user(general)!.hash;
+          b.password = b.newPassword;
+        }
+      }
       if (
         !account ||
         typeof b.password !== "string" ||
@@ -260,6 +319,8 @@ const server = http.createServer(async (req, res) => {
         counter.count++;
         fail("E-mail ou senha incorretos.", 401);
       }
+      for (const [key, value] of sessions)
+        if (value.expires <= Date.now()) sessions.delete(key);
       const id = cryptoApi.randomBytes(32).toString("hex");
       sessions.delete(token);
       sessions.set(id, {
@@ -295,7 +356,7 @@ const server = http.createServer(async (req, res) => {
               e.sale &&
               (account.role === "adminvendas" ||
                 (e.seller === account.email &&
-                  e.sellerId === account.hash.split(":")[0])),
+                  e.sellerId === account.account_id)),
           );
         for (const entry of state.entries) delete entry.sellerId;
         res.end(
