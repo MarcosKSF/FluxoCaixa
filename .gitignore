@@ -1,0 +1,11 @@
+﻿node_modules/
+build/
+*.sqlite*
+.env
+caixa-antigo.json
+app.js
+.env.*
+*.bundle
+*.sqlite3
+*.db
+*.log

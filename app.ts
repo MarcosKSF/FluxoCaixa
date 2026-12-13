@@ -1,0 +1,405 @@
+﻿const today = () => new Date().toLocaleDateString("sv-SE");
+function $<T extends HTMLElement = HTMLElement>(selector: string): T {
+  return document.querySelector<T>(selector)!;
+}
+const input = (id: string) => $<HTMLInputElement>(id);
+
+const money = (cents: number) =>
+  (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+type Role = "geral" | "adminvendas" | "vendedor";
+type Page = "admin" | "cash" | "stock" | "sales" | "accounts";
+type View = {
+  role: Role;
+  email: string;
+  state: Ledger;
+  revision: number;
+  vendors: { email: string }[];
+};
+let state: Ledger = { products: [], entries: [] };
+let email = "",
+  revision = -1,
+  role: Role = "vendedor",
+  dashboard = true,
+  needsChoice = false;
+let busy = false,
+  polling = false;
+const pages: Record<Role, Page[]> = {
+  geral: ["admin", "cash", "stock", "sales", "accounts"],
+  adminvendas: ["stock", "sales", "accounts"],
+  vendedor: ["sales"],
+};
+function navigate(page: Page) {
+  if (!pages[role].includes(page)) return;
+  for (const name of pages.geral) {
+    $("#" + name).hidden = !pages[role].includes(name);
+    $("#" + name).classList.toggle("active", page === name);
+  }
+  $("#notice").textContent = "";
+  $("#finance").hidden = page !== "admin" && page !== "cash";
+  $("#inventory").hidden = page !== "stock";
+  $("#selling").hidden = page !== "sales";
+  $("#users").hidden = page !== "accounts";
+  dashboard = page === "admin";
+  $<HTMLSelectElement>("#filter").value = "0";
+  if (!$("#finance").hidden) renderFinance();
+}
+async function api(action: string, data: object): Promise<View> {
+  const response = await fetch("/api/" + action, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+    signal: AbortSignal.timeout(10000),
+  });
+  const result = await response.json();
+  if (response.status === 401 && email) {
+    location.reload();
+    throw Error("Sessão encerrada.");
+  }
+  if (!response.ok) throw Error(result.error);
+  return result;
+}
+// Uma consulta iniciada antes da venda pode terminar depois dela.
+function applyState(view: View) {
+  $("#sync").textContent = "";
+  if (!view.state) return;
+  if (email && email !== view.email) {
+    location.reload();
+    return;
+  }
+  if (view.revision < revision) return;
+  const first = !email;
+  email = view.email;
+  revision = view.revision;
+  role = view.role;
+  state = view.state;
+  $("#identity").textContent =
+    { geral: "Admin Geral", adminvendas: "AdminVendas", vendedor: "Vendedor" }[
+      role
+    ] +
+    " · " +
+    email;
+  $("#general").hidden = role !== "geral";
+  $("#team").hidden = role !== "adminvendas";
+  $("#login").hidden = true;
+  $("#panel").hidden = false;
+  if (first) navigate(pages[role][0]);
+  if (!$("#finance").hidden) renderFinance();
+  renderTrade();
+  $("#vendors").replaceChildren();
+  $("#count").textContent = "Vendedores · " + view.vendors.length + " de 5";
+  $("#create").hidden = view.vendors.length >= 5;
+  for (const v of view.vendors) {
+    const row = document.createElement("div");
+    row.className = "row";
+    const button = document.createElement("button");
+    button.textContent = "Revogar acesso";
+    button.onclick = () => {
+      if (confirm("Revogar acesso de " + v.email + "?"))
+        send("remove", v, "Acesso revogado.");
+    };
+    row.append(v.email, button);
+    $("#vendors").append(row);
+  }
+}
+async function refresh() {
+  if (polling || busy) return;
+  polling = true;
+  try {
+    applyState(await api("state", { email, revision }));
+  } catch {
+    if (email)
+      $("#sync").textContent =
+        "Sem atualização do servidor. Tentando reconectar…";
+  } finally {
+    polling = false;
+  }
+}
+async function send(action: string, data: object, message: string) {
+  if (busy) return false;
+  busy = true;
+  try {
+    applyState(await api(action, data));
+    $("#notice").textContent = message;
+    return true;
+  } catch (err) {
+    alert((err as Error).message);
+    return false;
+  } finally {
+    busy = false;
+  }
+}
+$("#accounts").onclick = () => navigate("accounts");
+for (const action of ["create", "password"]) {
+  $("#" + action).onsubmit = async (e) => {
+    e.preventDefault();
+    const form = e.target as HTMLFormElement;
+    if (
+      await send(
+        action,
+        Object.fromEntries(new FormData(form)),
+        action === "password"
+          ? "Senha do AdminVendas atualizada."
+          : "Vendedor criado.",
+      )
+    )
+      form.reset();
+  };
+}
+input("#importFile").onchange = async () => {
+  const field = input("#importFile"),
+    file = field.files?.[0];
+  if (!file) return;
+  try {
+    if (confirm("Importar estoque e caixa deste arquivo?"))
+      await send(
+        "import",
+        { ledger: JSON.parse(await file.text()) },
+        "Dados importados.",
+      );
+  } catch {
+    alert("Arquivo inválido.");
+  } finally {
+    field.value = "";
+  }
+};
+
+function line(parent: string, left: string, right: string) {
+  const row = document.createElement("div");
+  row.className = "row";
+  const detail = document.createElement("b");
+  detail.textContent = right;
+  row.append(left, detail);
+  $(parent).append(row);
+}
+const choice = $<HTMLSelectElement>("#choice");
+function preview() {
+  const p = state.products.find((p) => p.name === choice.value);
+  const qty = input("#qty");
+  qty.max = String(p?.stock ?? 0);
+  $("#available").textContent = p
+    ? p.stock + " disponíveis · " + money(p.price) + " por unidade"
+    : "Nenhum produto disponível. Adicione unidades no estoque.";
+  $("#sum").textContent = money((p?.price ?? 0) * (qty.valueAsNumber || 0));
+  $<HTMLButtonElement>("#confirmSale").disabled = !p || !qty.validity.valid;
+}
+function renderTrade() {
+  const selected = choice.value;
+  if (selected) needsChoice = true;
+  choice.replaceChildren();
+  $("#names").replaceChildren();
+  $("#products").textContent = state.products.length
+    ? ""
+    : "Nenhum produto cadastrado.";
+  for (const p of state.products) {
+    $("#names").append(new Option(p.name, p.name));
+    if (p.stock) choice.add(new Option(p.name, p.name));
+    line("#products", p.name, money(p.price) + " · " + p.stock + " un.");
+  }
+  // Ao esgotar o produto, evita lançar a próxima venda em outro item por engano.
+  if (choice.options.length && (selected || needsChoice)) {
+    if (!state.products.some((p) => p.name === selected && p.stock)) {
+      choice.add(new Option("Selecione um produto", ""), 0);
+      choice.value = "";
+      needsChoice = true;
+    } else choice.value = selected;
+  }
+  preview();
+  const sales = state.entries.filter((i) => i.sale);
+  $("#history").textContent = sales.length ? "" : "Nenhuma venda registrada.";
+  for (const sale of sales)
+    line(
+      "#history",
+      sale.date.split("-").reverse().join("/") +
+        " · " +
+        sale.description +
+        (sale.seller ? " · " + sale.seller : ""),
+      money(sale.value),
+    );
+}
+choice.onchange = input("#qty").oninput = preview;
+input("#product").oninput = () => {
+  const product = state.products.find(
+    (p) =>
+      p.name.toLowerCase() === input("#product").value.trim().toLowerCase(),
+  );
+  input("#price").value = product ? String(product.price / 100) : "";
+};
+
+$("#receive").onsubmit = async (e) => {
+  e.preventDefault();
+  if (
+    await send(
+      "receive",
+      {
+        name: input("#product").value,
+        price: Math.round(input("#price").valueAsNumber * 100),
+        quantity: input("#units").valueAsNumber,
+      },
+      "Estoque atualizado.",
+    )
+  )
+    $<HTMLFormElement>("#receive").reset();
+};
+$("#sell").onsubmit = async (e) => {
+  e.preventDefault();
+  if (
+    await send(
+      "sell",
+      { name: choice.value, quantity: input("#qty").valueAsNumber },
+      "Venda registrada.",
+    )
+  ) {
+    input("#qty").value = "1";
+    preview();
+  }
+};
+$("#stock").onclick = () => navigate("stock");
+$("#sales").onclick = () => navigate("sales");
+// O painel resume todas as entradas e saídas. O filtro se aplica apenas à tabela.
+function renderFinance() {
+  const items = state.entries;
+  $("#heading").textContent = dashboard
+    ? "Painel administrativo"
+    : "Fluxo de caixa";
+  $("#overview").hidden = $("#more").hidden = !dashboard;
+  $("#filter").hidden = dashboard;
+  $("#titleList").textContent = dashboard
+    ? "Últimas movimentações"
+    : "Movimentações";
+  const total = (list: Entry[]) => list.reduce((sum, i) => sum + i.value, 0);
+  const income = total(items.filter((i) => i.value > 0));
+  const expenses = income - total(items);
+  $("#cards").replaceChildren();
+  for (const [label, value] of [
+    ["Saldo total", income - expenses],
+    ["↗ Entradas", income],
+    ["↘ Saídas", expenses],
+  ] as const) {
+    const card = document.createElement("article");
+    card.textContent = label;
+    const amount = document.createElement("strong");
+    amount.textContent = money(value);
+    card.append(amount);
+    $("#cards").append(card);
+  }
+  $("#bars").replaceChildren();
+  for (const category of new Set(items.map((i) => i.category))) {
+    const volume = items.reduce(
+      (sum, i) => sum + (i.category === category ? Math.abs(i.value) : 0),
+      0,
+    );
+    const row = document.createElement("div");
+    const bar = document.createElement("meter");
+    bar.max = income + expenses;
+    bar.value = volume;
+    row.append(category, bar, money(volume));
+    $("#bars").append(row);
+  }
+  if (!items.length) $("#bars").textContent = "Sem movimentações.";
+  const body = $<HTMLTableSectionElement>("tbody");
+  body.replaceChildren();
+  const type = Number($<HTMLSelectElement>("#filter").value);
+  const sorted = [...items].sort((a, b) => b.date.localeCompare(a.date));
+  const rows = dashboard
+    ? sorted.slice(0, 4)
+    : sorted.filter((i) => !type || Math.sign(i.value) === type);
+  if (!rows.length) {
+    const cell = body.insertRow().insertCell();
+    cell.colSpan = 5;
+    cell.textContent = "Nenhuma movimentação encontrada.";
+  }
+  for (const item of rows) {
+    const row = body.insertRow();
+    for (const field of [
+      item.date.split("-").reverse().join("/"),
+      item.description,
+      item.category,
+      money(item.value),
+    ]) {
+      row.insertCell().textContent = field;
+    }
+    row.lastElementChild!.className = item.value > 0 ? "positive" : "negative";
+    const actions = row.insertCell();
+    // Excluir somente a receita de uma venda deixaria o estoque inconsistente.
+    if (!dashboard && !item.sale) {
+      const remove = document.createElement("button");
+      remove.textContent = "Excluir";
+      remove.onclick = () => {
+        if (confirm("Excluir este lançamento?"))
+          send("delete", { id: item.id }, "Lançamento excluído.");
+      };
+      actions.append(remove);
+    }
+  }
+}
+
+$("#access").onsubmit = async (e) => {
+  e.preventDefault();
+  const form = e.target as HTMLFormElement;
+  try {
+    await api("login", Object.fromEntries(new FormData(form)));
+    form.reset();
+    $("#error").textContent = "";
+    applyState(await api("state", {}));
+  } catch (err) {
+    $("#error").textContent = (err as Error).message;
+  }
+};
+$("#logout").onclick = async () => {
+  try {
+    await api("logout", {});
+    location.reload();
+  } catch {
+    alert("Sem conexão. Tente sair novamente.");
+  }
+};
+if (location.protocol === "file:") {
+  $("#error").textContent =
+    "Inicie o servidor com npm start e abra http://127.0.0.1:3030";
+  $("#access button").setAttribute("disabled", "");
+  $("#exportData").hidden = false;
+  $("#exportData").onclick = () => {
+    const raw =
+      localStorage.getItem("vertice.ledger.v2") ||
+      JSON.stringify({
+        products: [],
+        entries: JSON.parse(localStorage.getItem("vertice.entries.v1") || "[]"),
+      });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([raw], { type: "application/json" }));
+    a.download = "caixa-antigo.json";
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+} else {
+  refresh();
+  setInterval(() => {
+    if (email) refresh();
+  }, 2000);
+}
+
+$("#admin").onclick = () => navigate("admin");
+$("#cash").onclick = $("#more").onclick = () => navigate("cash");
+$("#filter").onchange = renderFinance;
+$("#add").onclick = () => {
+  $<HTMLFormElement>("#entry").reset();
+  input("[name=date]").value = today();
+  $<HTMLDialogElement>("dialog").showModal();
+};
+$("#cancel").onclick = () => $<HTMLDialogElement>("dialog").close();
+$("#entry").onsubmit = async (e) => {
+  e.preventDefault();
+  const { date, description, category, kind, amount } = Object.fromEntries(
+    new FormData(e.target as HTMLFormElement),
+  ) as Record<string, string>;
+  const value = Math.round(Number(amount) * 100) * Number(kind);
+  $<HTMLSelectElement>("#filter").value = "0";
+  if (
+    await send(
+      "entry",
+      { entry: { date, description, category, value } },
+      "Caixa atualizado.",
+    )
+  )
+    $<HTMLDialogElement>("dialog").close();
+};

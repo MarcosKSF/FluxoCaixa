@@ -1,0 +1,1 @@
+﻿{"compilerOptions":{"strict":true,"target":"ES2020","module":"none","outFile":"app.js","noEmitOnError":true,"types":[]},"files":["sales.ts","app.ts"]}

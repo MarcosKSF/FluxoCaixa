@@ -1,0 +1,241 @@
+﻿<!doctype html>
+<html lang="pt-BR">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Comunidade Católica Shalom | Gestão financeira</title>
+  <link rel="stylesheet" href="style.css" />
+  <body>
+    <section id="login">
+      <aside aria-label="Ícone do Ressuscitado que passou pela Cruz">
+        <div>
+          <img class="brand" src="logo.png" alt="Comunidade Católica Shalom" />
+          <h1>A paz esteja<br />com vocês.</h1>
+        </div>
+      </aside>
+      <form id="access">
+        <img class="brand" src="logo.jpg" alt="Comunidade Católica Shalom" />
+        <h2>Gestão financeira</h2>
+        <p>Entre para acessar o sistema.</p>
+        <label
+          >E-mail<input
+            type="email"
+            name="email"
+            autocomplete="username"
+            required
+        /></label>
+        <label
+          >Senha<input
+            type="password"
+            name="password"
+            autocomplete="current-password"
+            required
+        /></label>
+        <p role="alert" id="error"></p>
+        <button>Entrar →</button>
+        <button hidden type="button" id="exportData">
+          Exportar dados antigos
+        </button>
+      </form>
+    </section>
+    <section id="panel" hidden>
+      <header>
+        <img class="brand" src="logo.png" alt="Comunidade Católica Shalom" />
+        <nav>
+          <button id="admin">Admin Geral</button
+          ><button id="cash">Fluxo de caixa</button
+          ><button id="stock">Estoque</button
+          ><button id="sales">Vendas</button>
+          <button id="accounts">Acessos</button>
+        </nav>
+        <button id="logout">Sair ↗</button>
+      </header>
+      <main>
+        <p id="identity"></p>
+        <p role="alert" id="sync"></p>
+        <section id="finance">
+          <div class="row">
+            <h2 id="heading"></h2>
+            <button id="add">＋ Novo lançamento</button>
+          </div>
+          <div id="cards"></div>
+          <article id="overview">
+            <h3>Movimentação por categoria</h3>
+            <div id="bars"></div>
+          </article>
+          <article>
+            <div class="row">
+              <h3 id="titleList"></h3>
+              <select id="filter" aria-label="Tipo de lançamento">
+                <option value="0">Todos os tipos</option>
+                <option value="1">Entradas</option>
+                <option value="-1">Saídas</option></select
+              ><button id="more">Ver todas →</button>
+            </div>
+            <div class="scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Data</th>
+                    <th>Descrição</th>
+                    <th>Categoria</th>
+                    <th>Valor</th>
+                    <th></th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+        <section id="inventory" hidden>
+          <h2>Estoque</h2>
+          <article>
+            <h3>Entrada de estoque</h3>
+            <form id="receive" class="trade">
+              <label
+                >Produto<input
+                  id="product"
+                  list="names"
+                  required
+                  maxlength="60"
+                  placeholder="Nome novo ou existente" /></label
+              ><datalist id="names"></datalist>
+              <label
+                >Preço de venda (R$)<input
+                  id="price"
+                  type="number"
+                  min=".01"
+                  step=".01"
+                  required
+              /></label>
+              <label
+                >Quantidade<input id="units" type="number" min="1" required
+              /></label>
+              <button>Adicionar ao estoque</button>
+            </form>
+          </article>
+          <article>
+            <h3>Produtos cadastrados</h3>
+            <div id="products"></div>
+          </article>
+        </section>
+        <section id="selling" hidden>
+          <h2>Vendas</h2>
+          <article>
+            <h3>Nova venda</h3>
+            <form id="sell" class="trade">
+              <label>Produto<select id="choice" required></select></label>
+              <label
+                >Quantidade<input
+                  id="qty"
+                  type="number"
+                  min="1"
+                  value="1"
+                  required
+              /></label>
+              <strong id="sum"></strong
+              ><button id="confirmSale">Registrar venda</button>
+            </form>
+            <p id="available"></p>
+          </article>
+          <article>
+            <h3>Histórico de vendas</h3>
+            <div id="history"></div>
+          </article>
+        </section>
+
+        <section id="users" hidden>
+          <h2>Acessos</h2>
+          <article id="general">
+            <h3>Senha do AdminVendas</h3>
+            <p>
+              adminvendas@exemplo.com · Ao salvar, as sessões desse perfil serão
+              encerradas.
+            </p>
+            <form id="password" class="trade">
+              <label
+                >Nova senha<input
+                  type="password"
+                  name="password"
+                  minlength="10"
+                  maxlength="128"
+                  autocomplete="new-password"
+                  required /></label
+              ><button>Definir senha</button>
+            </form>
+            <h3>Importar caixa antigo</h3>
+            <p>
+              Disponível com o caixa e estoque vazios. Abra o index.html local
+              no navegador usado antes e exporte o arquivo.
+            </p>
+            <input id="importFile" type="file" accept=".json" />
+          </article>
+          <article id="team">
+            <h3 id="count"></h3>
+            <form class="trade" id="create">
+              <label
+                >E-mail do vendedor<input
+                  type="email"
+                  name="email"
+                  required /></label
+              ><label
+                >Senha (mínimo 10 caracteres)<input
+                  type="password"
+                  name="password"
+                  required
+                  minlength="10"
+                  maxlength="128"
+                  autocomplete="new-password" /></label
+              ><button>Criar vendedor</button>
+            </form>
+            <div id="vendors"></div>
+          </article>
+        </section>
+        <p id="notice" role="status"></p>
+      </main>
+    </section>
+    <dialog>
+      <form id="entry">
+        <h3>Novo lançamento</h3>
+        <label
+          >Tipo<select name="kind">
+            <option value="1">Entrada</option>
+            <option value="-1">Saída</option>
+          </select></label
+        >
+        <label
+          >Descrição<input
+            name="description"
+            required
+            maxlength="80"
+            pattern=".*\S.*"
+        /></label>
+        <label
+          >Categoria<select name="category">
+            <option>Vendas</option>
+            <option>Serviços</option>
+            <option>Operação</option>
+            <option>Outros</option>
+          </select></label
+        >
+        <label
+          >Valor (R$)<input
+            name="amount"
+            type="number"
+            step=".01"
+            min=".01"
+            max="999999999"
+            required
+        /></label>
+        <label
+          >Data<input name="date" type="date" required max="9999-12-31"
+        /></label>
+        <div class="row">
+          <button type="button" id="cancel">Cancelar</button
+          ><button>Salvar</button>
+        </div>
+      </form>
+    </dialog>
+    <script src="app.js"></script>
+  </body>
+</html>

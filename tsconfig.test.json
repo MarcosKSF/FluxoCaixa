@@ -1,0 +1,1 @@
+﻿{"extends":"./tsconfig.json","compilerOptions":{"outFile":"build/test.js"},"files":["sales.ts","sales.test.ts"]}

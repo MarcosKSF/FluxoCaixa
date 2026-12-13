@@ -1,0 +1,10 @@
+﻿{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "lib": ["ES2022"],
+    "outFile": "build/server.js",
+    "moduleResolution": "node"
+  },
+  "files": ["sales.ts", "server.ts"]
+}
