@@ -32,6 +32,7 @@ export default {
         "sell",
         "receive",
         "entry",
+        "edit",
         "delete",
         "password",
         "create",

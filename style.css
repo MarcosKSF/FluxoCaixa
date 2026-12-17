@@ -156,6 +156,10 @@ article {
 td button {
   color: #bc4141;
 }
+td button:first-child {
+  color: #08755a;
+  margin-right: 8px;
+}
 #bars {
   margin-top: 20px;
 }

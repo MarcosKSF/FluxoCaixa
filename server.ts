@@ -108,6 +108,7 @@ type Payload = {
   quantity: number;
   id: string;
   entry: Entry;
+  original?: Entry;
   newPassword?: string;
   revision: number;
 };
@@ -136,6 +137,15 @@ function change(action: string, b: Payload, account: Account) {
       next = receive(state, textField(b.name, 60), b.price, b.quantity);
     } else if (action === "entry" && isGeneral) {
       next = { ...state, entries: [manual(b.entry), ...state.entries] };
+    } else if (action === "edit" && isGeneral) {
+      const item = state.entries.find((e) => e.id === b.id && !e.sale);
+      if (!b.id || !item) return fail("Lançamento indisponível.");
+      const old = b.original;
+      if (!old || old.date !== item.date || old.value !== item.value ||
+          old.description !== item.description || old.category !== item.category)
+        fail("Lançamento alterado. Feche e abra novamente para revisar.");
+      Object.assign(item, manual(b.entry), { id: b.id });
+      next = state;
     } else if (action === "delete" && isGeneral) {
       if (!b.id || !state.entries.some((e) => e.id === b.id && !e.sale))
         fail("Lançamento indisponível.");

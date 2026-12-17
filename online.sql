@@ -99,14 +99,21 @@ begin
     'category','Vendas','description',qty||' × '||p.name,
     'sale',jsonb_build_object('product',p.name,'quantity',qty,'price',p.price)));
   end if;
- elsif action='entry' and actor.role='geral' then
+ elsif action in ('entry','edit') and actor.role='geral' then
   amount:=(e->>'value')::bigint;
   if amount is null or amount=0 or abs(amount)>9007199254740991 or
    coalesce(length(trim(e->>'description')),0) not between 1 and 100 or
    coalesce(length(e->>'category'),0) not between 1 and 100 or
    coalesce(e->>'date','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then raise exception 'Confira o lançamento.'; end if;
-  insert into entries(item) values(jsonb_build_object('description',e->>'description',
-    'category',e->>'category','value',amount,'date',(e->>'date')::date));
+  e:=jsonb_build_object('description',e->>'description',
+    'category',e->>'category','value',amount,'date',(e->>'date')::date);
+  if action='edit' then
+   update entries set item=e where id=(body->>'id')::uuid and seller_id is null
+    and item=((body->'original')-'id');
+   if not found then raise exception 'Lançamento alterado ou indisponível. Feche e abra novamente para revisar.'; end if;
+  else
+   insert into entries(item) values(e);
+  end if;
  elsif action='delete' and actor.role='geral' then
   delete from entries where id=(body->>'id')::uuid and seller_id is null;
   if not found then raise exception 'Lançamento indisponível.'; end if;

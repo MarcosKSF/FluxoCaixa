@@ -325,7 +325,10 @@ function renderFinance() {
         if (confirm("Excluir este lançamento?"))
           send("delete", { id: item.id }, "Lançamento excluído.");
       };
-      actions.append(remove);
+      const edit = document.createElement("button");
+      edit.textContent = "Editar";
+      edit.onclick = () => openEntry(item);
+      actions.append(edit, remove);
     }
   }
 }
@@ -405,11 +408,22 @@ if (location.protocol === "file:") {
 $("#admin").onclick = () => navigate("admin");
 $("#cash").onclick = $("#more").onclick = () => navigate("cash");
 $("#filter").onchange = renderFinance;
-$("#add").onclick = () => {
+let editing: Entry | undefined;
+$("#add").onclick = () => openEntry();
+function openEntry(item?: Entry) {
+  editing = item;
+  $("#entry h3").textContent = item ? "Editar lançamento" : "Novo lançamento";
+  $("#entry button:last-child").textContent = item ? "Salvar alterações" : "Salvar";
   $<HTMLFormElement>("#entry").reset();
-  input("[name=date]").value = today();
+  input("[name=date]").value = item?.date ?? today();
+  if (item) {
+    input("#entry [name=description]").value = item.description;
+    input("#entry [name=amount]").value = (Math.abs(item.value) / 100).toFixed(2);
+    $<HTMLSelectElement>("#entry [name=kind]").value = String(Math.sign(item.value));
+    $<HTMLSelectElement>("#entry [name=category]").value = item.category;
+  }
   $<HTMLDialogElement>("dialog").showModal();
-};
+}
 $("#cancel").onclick = () => $<HTMLDialogElement>("dialog").close();
 $("#entry").onsubmit = async (e) => {
   e.preventDefault();
@@ -420,9 +434,9 @@ $("#entry").onsubmit = async (e) => {
   $<HTMLSelectElement>("#filter").value = "0";
   if (
     await send(
-      "entry",
-      { entry: { date, description, category, value } },
-      "Caixa atualizado.",
+      editing ? "edit" : "entry",
+      { id: editing?.id, original: editing, entry: { date, description, category, value } },
+      editing ? "Lançamento atualizado." : "Caixa atualizado.",
     )
   )
     $<HTMLDialogElement>("dialog").close();
