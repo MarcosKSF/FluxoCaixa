@@ -347,3 +347,9 @@ h1 {
 
 #access #recover { background:transparent; color:var(--blue); }
 #recoveryStatus:empty {display:none}
+
+#report .row { align-items: flex-end; justify-content: flex-start; }
+#report label { margin: 0; flex: 1 1 155px; min-width: 0; }
+#clearDates { background: #f0f5fc; color: var(--blue); }
+#exportCsv:disabled { opacity: .55; cursor: default; }
+#reportInfo { font-size: .9rem; }

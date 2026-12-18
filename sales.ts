@@ -70,3 +70,25 @@ function sell(
     entries: [entry, ...state.entries],
   };
 }
+
+function reportEntries(entries: Entry[], from: string, to: string, type: number) {
+  return entries.filter(e => (!from || e.date >= from) && (!to || e.date <= to)
+    && (!type || Math.sign(e.value) === type))
+    .sort((a, b) => b.date.localeCompare(a.date));
+}
+
+function cashCsv(entries: Entry[]) {
+  function field(text: string) {
+    // Não interpretar descrições como fórmulas no Excel.
+    const safe = /^\s*[=+@-]/.test(text) ? "'" + text : text;
+    return '"' + safe.replace(/"/g, '""') + '"';
+  }
+  const lines = entries.map(e => [
+    e.date.split("-").reverse().join("/"),
+    e.value > 0 ? "Entrada" : "Saída",
+    field(e.description), field(e.category),
+    e.sale ? "Venda" : "Manual",
+    (e.value / 100).toFixed(2).replace(".", ","),
+  ].join(";"));
+  return "\uFEFFData;Tipo;Descrição;Categoria;Origem;Valor (R$)\r\n" + lines.join("\r\n") + "\r\n";
+}

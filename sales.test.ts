@@ -62,3 +62,30 @@ rejects(
     ),
   "Total acima do limite seguro",
 );
+
+const period = reportEntries(sold.entries, "2026-01-01", "2026-01-02", 0);
+check(period.length === 2 && period[0].value === 2598, "Período inclusivo e ordem");
+check(reportEntries(period, "", "2026-01-01", -1).length === 1, "Somente saídas");
+check(reportEntries(period, "2026-01-03", "", 0).length === 0, "Sem lançamentos");
+check(reportEntries(period, "2026-01-02", "2026-01-02", 1).length === 1, "Venda no mesmo dia");
+const csvText = cashCsv(period);
+check(csvText.startsWith("\uFEFFData;") && csvText.includes(";Venda;25,98\r\n") &&
+  csvText.includes(";Manual;-0,50\r\n"), "CSV Excel com origem e centavos");
+const special = cashCsv([{...period[1], description: '=Teste;"A"'}]);
+check(special.includes("'=Teste;") && special.includes('""A""'), "Aspas e proteção contra fórmulas");
+
+const onlyIncome = reportEntries(period, "", "", 1);
+check(
+  onlyIncome.length === 1 && onlyIncome[0].value === 2598 &&
+    !cashCsv(onlyIncome).includes("Anterior"),
+  "CSV respeita o filtro de tipo mesmo sem datas",
+);
+check(
+  reportEntries(period, "2026-01-02", "2026-01-01", 0).length === 0,
+  "Período invertido não retorna lançamentos",
+);
+check(
+  cashCsv(period).split("\r\n")[1] ===
+    '02/01/2026;Entrada;"2 × Café";"Vendas";Venda;25,98',
+  "Linha CSV com data brasileira, acentos e colunas na ordem esperada",
+);

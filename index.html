@@ -83,6 +83,15 @@
                 <option value="-1">Saídas</option></select
               ><button id="more">Ver todas →</button>
             </div>
+            <div id="report" hidden>
+              <div class="row">
+                <label>Data inicial<input id="fromDate" type="date" max="9999-12-31" /></label>
+                <label>Data final<input id="toDate" type="date" max="9999-12-31" /></label>
+                <button id="clearDates" type="button">Limpar datas</button>
+                <button id="exportCsv" type="button">Exportar CSV</button>
+              </div>
+              <p id="reportInfo" role="status"></p>
+            </div>
             <div class="scroll">
               <table>
                 <thead>

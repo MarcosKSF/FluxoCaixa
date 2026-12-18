@@ -295,11 +295,16 @@ function renderFinance() {
   if (!items.length) $("#bars").textContent = "Sem movimentações.";
   const body = $<HTMLTableSectionElement>("tbody");
   body.replaceChildren();
-  const type = Number($<HTMLSelectElement>("#filter").value);
-  const sorted = [...items].sort((a, b) => b.date.localeCompare(a.date));
-  const rows = dashboard
-    ? sorted.slice(0, 4)
-    : sorted.filter((i) => !type || Math.sign(i.value) === type);
+  $("#report").hidden = dashboard;
+  const rows = dashboard ? reportEntries(items, "", "", 0).slice(0, 4) : filteredEntries();
+  if (!dashboard) {
+    const invalid = invalidDates();
+    $("#reportInfo").textContent = invalid
+      ? "Confira as datas. A data inicial deve ser anterior ou igual à final."
+      : rows.length + (rows.length === 1 ? " lançamento" : " lançamentos") +
+        " · Total filtrado: " + money(total(rows));
+    $<HTMLButtonElement>("#exportCsv").disabled = invalid || !rows.length;
+  }
   if (!rows.length) {
     const cell = body.insertRow().insertCell();
     cell.colSpan = 5;
@@ -407,7 +412,34 @@ if (location.protocol === "file:") {
 
 $("#admin").onclick = () => navigate("admin");
 $("#cash").onclick = $("#more").onclick = () => navigate("cash");
+const fromDate = input("#fromDate");
+const toDate = input("#toDate");
+function invalidDates() {
+  return !fromDate.validity.valid || !toDate.validity.valid ||
+    Boolean(fromDate.value && toDate.value && fromDate.value > toDate.value);
+}
+function filteredEntries() {
+  return invalidDates() ? [] : reportEntries(state.entries, fromDate.value,
+    toDate.value, Number($<HTMLSelectElement>("#filter").value));
+}
 $("#filter").onchange = renderFinance;
+fromDate.oninput = toDate.oninput = renderFinance;
+$("#clearDates").onclick = () => {
+  fromDate.value = toDate.value = "";
+  renderFinance();
+};
+$("#exportCsv").onclick = () => {
+  if (role !== "geral" || dashboard) return;
+  const entries = filteredEntries();
+  if (!entries.length) return;
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([cashCsv(entries)], { type: "text/csv;charset=utf-8" }));
+  link.download = "fluxo-caixa_" + (fromDate.value || "inicio") + "_a_" + (toDate.value || "fim") + ".csv";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+};
 let editing: Entry | undefined;
 $("#add").onclick = () => openEntry();
 function openEntry(item?: Entry) {
