@@ -64,19 +64,39 @@ rejects(
 );
 
 const period = reportEntries(sold.entries, "2026-01-01", "2026-01-02", 0);
-check(period.length === 2 && period[0].value === 2598, "Período inclusivo e ordem");
-check(reportEntries(period, "", "2026-01-01", -1).length === 1, "Somente saídas");
-check(reportEntries(period, "2026-01-03", "", 0).length === 0, "Sem lançamentos");
-check(reportEntries(period, "2026-01-02", "2026-01-02", 1).length === 1, "Venda no mesmo dia");
+check(
+  period.length === 2 && period[0].value === 2598,
+  "Período inclusivo e ordem",
+);
+check(
+  reportEntries(period, "", "2026-01-01", -1).length === 1,
+  "Somente saídas",
+);
+check(
+  reportEntries(period, "2026-01-03", "", 0).length === 0,
+  "Sem lançamentos",
+);
+check(
+  reportEntries(period, "2026-01-02", "2026-01-02", 1).length === 1,
+  "Venda no mesmo dia",
+);
 const csvText = cashCsv(period);
-check(csvText.startsWith("\uFEFFData;") && csvText.includes(";Venda;25,98\r\n") &&
-  csvText.includes(";Manual;-0,50\r\n"), "CSV Excel com origem e centavos");
-const special = cashCsv([{...period[1], description: '=Teste;"A"'}]);
-check(special.includes("'=Teste;") && special.includes('""A""'), "Aspas e proteção contra fórmulas");
+check(
+  csvText.startsWith("\uFEFFData;") &&
+    csvText.includes(";Venda;25,98\r\n") &&
+    csvText.includes(";Manual;-0,50\r\n"),
+  "CSV Excel com origem e centavos",
+);
+const special = cashCsv([{ ...period[1], description: '=Teste;"A"' }]);
+check(
+  special.includes("'=Teste;") && special.includes('""A""'),
+  "Aspas e proteção contra fórmulas",
+);
 
 const onlyIncome = reportEntries(period, "", "", 1);
 check(
-  onlyIncome.length === 1 && onlyIncome[0].value === 2598 &&
+  onlyIncome.length === 1 &&
+    onlyIncome[0].value === 2598 &&
     !cashCsv(onlyIncome).includes("Anterior"),
   "CSV respeita o filtro de tipo mesmo sem datas",
 );
@@ -88,4 +108,89 @@ check(
   cashCsv(period).split("\r\n")[1] ===
     '02/01/2026;Entrada;"2 × Café";"Vendas";Venda;25,98',
   "Linha CSV com data brasileira, acentos e colunas na ordem esperada",
+);
+
+// O histórico é persistido separadamente da saída calculada para o caixa.
+const rent: Bill = {
+  id: "rent",
+  date: "2026-01-01",
+  description: "Aluguel",
+  amount: 100000,
+  category: "Operação",
+  due: "",
+};
+const partial: Entry = {
+  id: "p1",
+  billId: rent.id,
+  date: "2026-02-02",
+  description: rent.description,
+  category: rent.category,
+  value: -30000,
+};
+const ledgerTest: Ledger = { products: [], bills: [rent], entries: [partial] };
+const beforeView = JSON.stringify(ledgerTest);
+const viewTest = cashView(ledgerTest);
+check(
+  JSON.stringify(ledgerTest) === beforeView,
+  "Consulta preserva o histórico original",
+);
+check(
+  viewTest.entries.length === 1 &&
+    viewTest.entries[0].value === -70000 &&
+    viewTest.bills?.[0].payments?.[0].id === "p1",
+  "Uma saída líquida por despesa",
+);
+check(
+  billBalance(rent, [partial], partial.id) === 100000,
+  "Correção desconsidera a baixa anterior",
+);
+check(
+  billBalance(rent, [partial, { ...partial, billId: "outra" }]) === 70000,
+  "Saldos independentes entre despesas",
+);
+const rentReport = reportEntries(
+  viewTest.entries,
+  "2026-01-01",
+  "2026-01-31",
+  -1,
+);
+check(
+  cashCsv(rentReport).includes("01/01/2026;Saída;") &&
+    cashCsv(rentReport).includes(";Despesa;-700,00"),
+  "CSV usa o saldo na data original, mesmo com baixa em outro mês",
+);
+check(
+  reportEntries(viewTest.entries, "", "", 1).length === 0,
+  "Baixa não gera receita",
+);
+check(
+  cashView({ ...ledgerTest, entries: [{ ...partial, value: -100000 }] }).entries
+    .length === 0,
+  "Quitação retira a saída do caixa",
+);
+check(
+  cashView(initial).bills?.length === 0,
+  "Compatibilidade com banco sem despesas",
+);
+check(
+  billStatus(rent, 100000, "2026-02-01") === "Pendente",
+  "Sem vencimento não fica vencida",
+);
+const datedRent = { ...rent, due: "2026-01-31" };
+check(
+  billStatus(datedRent, 70000, "2026-01-31") === "Parcialmente paga",
+  "Vence hoje sem atraso",
+);
+check(
+  billStatus(datedRent, 70000, "2026-02-01") === "Vencida",
+  "Saldo vencido após vencimento",
+);
+check(
+  billStatus(datedRent, 0, "2026-02-01") === "Paga",
+  "Quitação prevalece sobre vencimento",
+);
+check(
+  sell({ ...stocked, bills: [rent] }, "Café", 1, "2026-01-02").bills?.[0].id ===
+    rent.id,
+  "Venda preserva as despesas",
 );

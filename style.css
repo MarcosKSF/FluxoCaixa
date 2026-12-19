@@ -331,25 +331,83 @@ h1 {
 /* Mantém os campos dentro das colunas, inclusive com zoom. */
 #receive {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr) minmax(120px, 1fr) auto;
+  grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr) minmax(
+      120px,
+      1fr
+    ) auto;
 }
-.trade input, .trade select {
+.trade input,
+.trade select {
   display: block;
   min-width: 0;
   max-width: 100%;
 }
 @media (max-width: 950px) {
-  #receive { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #receive {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 @media (max-width: 560px) {
-  #receive { grid-template-columns: minmax(0, 1fr); }
+  #receive {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
-#access #recover { background:transparent; color:var(--blue); }
-#recoveryStatus:empty {display:none}
+#access #recover {
+  background: transparent;
+  color: var(--blue);
+}
+#recoveryStatus:empty {
+  display: none;
+}
 
-#report .row { align-items: flex-end; justify-content: flex-start; }
-#report label { margin: 0; flex: 1 1 155px; min-width: 0; }
-#clearDates { background: #f0f5fc; color: var(--blue); }
-#exportCsv:disabled { opacity: .55; cursor: default; }
-#reportInfo { font-size: .9rem; }
+#report .row {
+  align-items: flex-end;
+  justify-content: flex-start;
+}
+#report label {
+  margin: 0;
+  flex: 1 1 155px;
+  min-width: 0;
+}
+#clearDates {
+  background: #f0f5fc;
+  color: var(--blue);
+}
+#exportCsv:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+#reportInfo {
+  font-size: 0.9rem;
+}
+
+#billSummary {
+  font-weight: 700;
+  color: var(--blue);
+}
+#billList .row {
+  justify-content: flex-start;
+}
+#billList h3 {
+  flex: 1;
+  overflow-wrap: anywhere;
+  margin: 0;
+}
+#billList button:not(:first-child),
+#cancelBill {
+  color: var(--blue);
+  background: #f0f5fc;
+}
+#billList details {
+  margin-top: 18px;
+  border-top: 1px solid #cedbd9;
+  padding-top: 12px;
+}
+#billList summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+#billList details .row {
+  margin-top: 10px;
+}

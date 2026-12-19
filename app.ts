@@ -7,7 +7,7 @@ const input = (id: string) => $<HTMLInputElement>(id);
 const money = (cents: number) =>
   (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 type Role = "geral" | "adminvendas" | "vendedor";
-type Page = "admin" | "cash" | "stock" | "sales" | "accounts";
+type Page = "admin" | "cash" | "expenses" | "stock" | "sales" | "accounts";
 type View = {
   resetRequired?: boolean;
   role: Role;
@@ -25,7 +25,7 @@ let email = "",
 let busy = false,
   polling = false;
 const pages: Record<Role, Page[]> = {
-  geral: ["admin", "cash", "stock", "sales", "accounts"],
+  geral: ["admin", "cash", "expenses", "stock", "sales", "accounts"],
   adminvendas: ["stock", "sales", "accounts"],
   vendedor: ["sales"],
 };
@@ -37,6 +37,10 @@ function navigate(page: Page) {
   }
   $("#notice").textContent = "";
   $("#finance").hidden = page !== "admin" && page !== "cash";
+  // Só exibir a aba se o servidor oferecer suporte às despesas.
+  $("#expenses").hidden = role !== "geral" || !state.bills;
+  $("#bills").hidden = page !== "expenses";
+  if (page === "expenses") renderBills();
   $("#inventory").hidden = page !== "stock";
   $("#selling").hidden = page !== "sales";
   $("#users").hidden = page !== "accounts";
@@ -85,6 +89,7 @@ function applyState(view: View) {
   $("#panel").hidden = false;
   if (first) navigate(pages[role][0]);
   if (!$("#finance").hidden) renderFinance();
+  if (!$("#bills").hidden) renderBills();
   renderTrade();
   $("#vendors").replaceChildren();
   $("#count").textContent = "Vendedores · " + view.vendors.length + " de 5";
@@ -296,13 +301,17 @@ function renderFinance() {
   const body = $<HTMLTableSectionElement>("tbody");
   body.replaceChildren();
   $("#report").hidden = dashboard;
-  const rows = dashboard ? reportEntries(items, "", "", 0).slice(0, 4) : filteredEntries();
+  const rows = dashboard
+    ? reportEntries(items, "", "", 0).slice(0, 4)
+    : filteredEntries();
   if (!dashboard) {
     const invalid = invalidDates();
     $("#reportInfo").textContent = invalid
       ? "Confira as datas. A data inicial deve ser anterior ou igual à final."
-      : rows.length + (rows.length === 1 ? " lançamento" : " lançamentos") +
-        " · Total filtrado: " + money(total(rows));
+      : rows.length +
+        (rows.length === 1 ? " lançamento" : " lançamentos") +
+        " · Total filtrado: " +
+        money(total(rows));
     $<HTMLButtonElement>("#exportCsv").disabled = invalid || !rows.length;
   }
   if (!rows.length) {
@@ -314,7 +323,7 @@ function renderFinance() {
     const row = body.insertRow();
     for (const field of [
       item.date.split("-").reverse().join("/"),
-      item.description,
+      item.billId ? item.description + " · Despesa" : item.description,
       item.category,
       money(item.value),
     ]) {
@@ -323,7 +332,20 @@ function renderFinance() {
     row.lastElementChild!.className = item.value > 0 ? "positive" : "negative";
     const actions = row.insertCell();
     // Excluir somente a receita de uma venda deixaria o estoque inconsistente.
-    if (!dashboard && !item.sale) {
+    if (!dashboard && item.billId) {
+      const bill = state.bills?.find((b) => b.id === item.billId);
+      if (bill) {
+        const open = document.createElement("button");
+        open.textContent = "Ver despesa";
+        open.onclick = () => {
+          navigate("expenses");
+          document
+            .getElementById("bill-" + bill.id)
+            ?.scrollIntoView({ block: "center" });
+        };
+        actions.append(open);
+      }
+    } else if (!dashboard && !item.sale) {
       const remove = document.createElement("button");
       remove.textContent = "Excluir";
       remove.onclick = () => {
@@ -415,12 +437,21 @@ $("#cash").onclick = $("#more").onclick = () => navigate("cash");
 const fromDate = input("#fromDate");
 const toDate = input("#toDate");
 function invalidDates() {
-  return !fromDate.validity.valid || !toDate.validity.valid ||
-    Boolean(fromDate.value && toDate.value && fromDate.value > toDate.value);
+  return (
+    !fromDate.validity.valid ||
+    !toDate.validity.valid ||
+    Boolean(fromDate.value && toDate.value && fromDate.value > toDate.value)
+  );
 }
 function filteredEntries() {
-  return invalidDates() ? [] : reportEntries(state.entries, fromDate.value,
-    toDate.value, Number($<HTMLSelectElement>("#filter").value));
+  return invalidDates()
+    ? []
+    : reportEntries(
+        state.entries,
+        fromDate.value,
+        toDate.value,
+        Number($<HTMLSelectElement>("#filter").value),
+      );
 }
 $("#filter").onchange = renderFinance;
 fromDate.oninput = toDate.oninput = renderFinance;
@@ -433,8 +464,15 @@ $("#exportCsv").onclick = () => {
   const entries = filteredEntries();
   if (!entries.length) return;
   const link = document.createElement("a");
-  link.href = URL.createObjectURL(new Blob([cashCsv(entries)], { type: "text/csv;charset=utf-8" }));
-  link.download = "fluxo-caixa_" + (fromDate.value || "inicio") + "_a_" + (toDate.value || "fim") + ".csv";
+  link.href = URL.createObjectURL(
+    new Blob([cashCsv(entries)], { type: "text/csv;charset=utf-8" }),
+  );
+  link.download =
+    "fluxo-caixa_" +
+    (fromDate.value || "inicio") +
+    "_a_" +
+    (toDate.value || "fim") +
+    ".csv";
   document.body.append(link);
   link.click();
   link.remove();
@@ -442,17 +480,41 @@ $("#exportCsv").onclick = () => {
 };
 let editing: Entry | undefined;
 $("#add").onclick = () => openEntry();
-function openEntry(item?: Entry) {
+let paying: Bill | undefined;
+let payBalance = 0;
+function openEntry(item?: Entry, bill?: Bill, remaining = 0) {
+  paying = bill;
+  payBalance = remaining;
   editing = item;
   $("#entry h3").textContent = item ? "Editar lançamento" : "Novo lançamento";
-  $("#entry button:last-child").textContent = item ? "Salvar alterações" : "Salvar";
+  $("#entry button:last-child").textContent = item
+    ? "Salvar alterações"
+    : "Salvar";
   $<HTMLFormElement>("#entry").reset();
   input("[name=date]").value = item?.date ?? today();
   if (item) {
     input("#entry [name=description]").value = item.description;
-    input("#entry [name=amount]").value = (Math.abs(item.value) / 100).toFixed(2);
-    $<HTMLSelectElement>("#entry [name=kind]").value = String(Math.sign(item.value));
+    input("#entry [name=amount]").value = (Math.abs(item.value) / 100).toFixed(
+      2,
+    );
+    $<HTMLSelectElement>("#entry [name=kind]").value = String(
+      Math.sign(item.value),
+    );
     $<HTMLSelectElement>("#entry [name=category]").value = item.category;
+  }
+  // O vínculo define descrição, categoria e sinal. Só data e valor são editáveis.
+  const linked = Boolean(bill || item?.billId);
+  for (const name of ["kind", "description", "category"])
+    input("#entry [name=" + name + "]").disabled = linked;
+  const amount = input("#entry [name=amount]");
+  amount.max = bill ? (remaining / 100).toFixed(2) : "999999999";
+  if (bill) {
+    $("#entry h3").textContent = "Dar baixa · Saldo " + money(remaining);
+    $("#entry button:last-child").textContent = "Confirmar baixa";
+    input("#entry [name=kind]").value = "-1";
+    input("#entry [name=description]").value = bill.description;
+    input("#entry [name=category]").value = bill.category;
+    amount.value = amount.max;
   }
   $<HTMLDialogElement>("dialog").showModal();
 }
@@ -462,14 +524,168 @@ $("#entry").onsubmit = async (e) => {
   const { date, description, category, kind, amount } = Object.fromEntries(
     new FormData(e.target as HTMLFormElement),
   ) as Record<string, string>;
-  const value = Math.round(Number(amount) * 100) * Number(kind);
+  const value =
+    Math.round(Number(amount) * 100) *
+    (paying || editing?.billId ? -1 : Number(kind));
+  if (paying) {
+    if (
+      await send(
+        "pay",
+        { id: paying.id, balance: payBalance, entry: { date, value } },
+        "Baixa registrada. Saldo da despesa atualizado.",
+      )
+    )
+      $<HTMLDialogElement>("dialog").close();
+    return;
+  }
   $<HTMLSelectElement>("#filter").value = "0";
   if (
     await send(
       editing ? "edit" : "entry",
-      { id: editing?.id, original: editing, entry: { date, description, category, value } },
+      {
+        id: editing?.id,
+        original: editing,
+        entry: {
+          date,
+          description: editing?.billId ? editing.description : description,
+          category: editing?.billId ? editing.category : category,
+          value,
+        },
+      },
       editing ? "Lançamento atualizado." : "Caixa atualizado.",
     )
   )
     $<HTMLDialogElement>("dialog").close();
 };
+
+const billDialog = $<HTMLDialogElement>("#billDialog");
+let currentBill: Bill | undefined;
+let billRevision = -1;
+$("#expenses").onclick = () => navigate("expenses");
+$("#newBill").onclick = () => openBill();
+$("#cancelBill").onclick = () => billDialog.close();
+function openBill(bill?: Bill) {
+  currentBill = bill;
+  billRevision = revision;
+  $("#billTitle").textContent = bill ? "Editar despesa" : "Nova despesa";
+  input("#billName").value = bill?.description ?? "";
+  input("#billCategory").value = bill?.category ?? "Operação";
+  input("#billAmount").value = bill ? (bill.amount / 100).toFixed(2) : "";
+  input("#billDate").value = bill?.date ?? today();
+  input("#billDue").value = bill?.due ?? "";
+  billDialog.showModal();
+}
+$("#billForm").onsubmit = async (event) => {
+  event.preventDefault();
+  const bill = {
+    description: input("#billName").value.trim(),
+    category: input("#billCategory").value,
+    amount: Math.round(input("#billAmount").valueAsNumber * 100),
+    date: input("#billDate").value,
+    due: input("#billDue").value,
+  };
+  if (
+    await send(
+      "bill",
+      { id: currentBill?.id, bill, revision: billRevision },
+      "Despesa salva.",
+    )
+  )
+    billDialog.close();
+};
+
+function renderBills() {
+  const list = $("#billList");
+  const expanded = new Set(
+    Array.from(list.querySelectorAll("details[open]"), (d) => d.id),
+  );
+  list.replaceChildren();
+  let totalPaid = 0,
+    pending = 0;
+  function button(label: string, action: () => void) {
+    const el = document.createElement("button");
+    el.textContent = label;
+    el.onclick = action;
+    return el;
+  }
+  const displayDate = (date: string) => date.split("-").reverse().join("/");
+  for (const bill of state.bills ?? []) {
+    const payments = bill.payments ?? [];
+    const remaining = billBalance(bill, payments);
+    const paid = bill.amount - remaining;
+    pending += remaining;
+    totalPaid += paid;
+    const label = billStatus(bill, remaining, today());
+    const card = document.createElement("article");
+    card.id = "bill-" + bill.id;
+    const head = document.createElement("div");
+    head.className = "row";
+    const title = document.createElement("h3");
+    title.textContent = bill.description;
+    const status = document.createElement("strong");
+    status.className =
+      label === "Vencida" ? "negative" : !remaining ? "positive" : "";
+    status.textContent = label;
+    head.append(title, status);
+    const info = document.createElement("p");
+    info.textContent =
+      bill.category +
+      " · Lançamento " +
+      displayDate(bill.date ?? today()) +
+      " · " +
+      (bill.due ? "Vencimento " + displayDate(bill.due) : "Sem vencimento");
+    const values = document.createElement("p");
+    values.textContent =
+      "Total " +
+      money(bill.amount) +
+      " · Baixado " +
+      money(paid) +
+      " · Pendente " +
+      money(remaining);
+    const actions = document.createElement("div");
+    actions.className = "row";
+    if (remaining)
+      actions.append(
+        button("Dar baixa", () => openEntry(undefined, bill, remaining)),
+      );
+    actions.append(button("Editar despesa", () => openBill(bill)));
+    if (!paid)
+      actions.append(
+        button("Excluir despesa", () => {
+          if (confirm("Excluir a despesa " + bill.description + "?"))
+            send("deleteBill", { id: bill.id }, "Despesa excluída.");
+        }),
+      );
+    card.append(head, info, values, actions);
+    if (paid) {
+      const history = document.createElement("details");
+      history.id = "payments-" + bill.id;
+      history.open = expanded.has(history.id);
+      const summary = document.createElement("summary");
+      summary.textContent = "Histórico de baixas (" + payments.length + ")";
+      history.append(summary);
+      for (const entry of reportEntries(payments, "", "", 0)) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.append(
+          displayDate(entry.date) + " · " + money(-entry.value),
+          button("Editar", () => openEntry(entry)),
+          button("Excluir", () => {
+            if (
+              confirm(
+                "Desfazer a baixa e aumentar a saída pelo valor correspondente?",
+              )
+            )
+              send("delete", { id: entry.id }, "Baixa desfeita.");
+          }),
+        );
+        history.append(row);
+      }
+      card.append(history);
+    }
+    list.append(card);
+  }
+  if (!list.childElementCount) list.textContent = "Nenhuma despesa cadastrada.";
+  $("#billSummary").textContent =
+    "Total baixado " + money(totalPaid) + " · Total pendente " + money(pending);
+}

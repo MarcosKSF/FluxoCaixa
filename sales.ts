@@ -2,6 +2,7 @@
 type Product = { name: string; price: number; stock: number };
 type Entry = {
   id?: string;
+  billId?: string;
   seller?: string;
   sellerId?: string;
   date: string;
@@ -10,7 +11,67 @@ type Entry = {
   value: number;
   sale?: { product: string; quantity: number; price: number };
 };
-type Ledger = { products: Product[]; entries: Entry[] };
+type Bill = {
+  date?: string;
+  payments?: Entry[];
+  id: string;
+  description: string;
+  category: string;
+  amount: number;
+  due: string;
+};
+type Ledger = { bills?: Bill[]; products: Product[]; entries: Entry[] };
+
+// As baixas são guardadas em centavos negativos. O saldo em aberto é positivo.
+// Ao corrigir uma baixa, retire o valor anterior antes de validar o novo.
+function billBalance(bill: Bill, entries: Entry[], except?: string) {
+  return (
+    bill.amount +
+    entries.reduce(
+      (sum, e) =>
+        e.billId === bill.id && (!except || e.id !== except)
+          ? sum + e.value
+          : sum,
+      0,
+    )
+  );
+}
+
+function billStatus(bill: Bill, remaining: number, day: string) {
+  if (!remaining) return "Paga";
+  if (bill.due && bill.due < day) return "Vencida";
+  return remaining === bill.amount ? "Pendente" : "Parcialmente paga";
+}
+
+// Somente para leitura. O caixa e o CSV mostram uma saída pelo saldo atual
+// na data do lançamento. Persistir essa saída duplicaria as baixas no próximo cálculo.
+function cashView(state: Ledger): Ledger {
+  const history = new Map<string, Entry[]>();
+  for (const bill of state.bills ?? []) history.set(bill.id, []);
+  const entries = state.entries.filter((e) => {
+    const payments = e.billId && history.get(e.billId);
+    if (!payments) return true;
+    payments.push(e);
+    return false;
+  });
+  const bills = (state.bills ?? []).map((bill) => {
+    const payments = history.get(bill.id)!;
+    // A primeira versão local de 19/12 não registrava a data. O usuário pode corrigi-la.
+    const date = bill.date ?? "2026-12-19";
+    const remaining = billBalance(bill, payments);
+    if (remaining > 0)
+      entries.push({
+        id: bill.id,
+        billId: bill.id,
+        date,
+        description: bill.description,
+        category: bill.category,
+        value: -remaining,
+      });
+    return { ...bill, date, payments };
+  });
+  return { ...state, bills, entries };
+}
 
 function validateUnits(n: number) {
   if (!Number.isSafeInteger(n) || n <= 0)
@@ -64,6 +125,7 @@ function sell(
     sale: { product: name, quantity, price: product.price },
   };
   return {
+    ...state,
     products: state.products.map((p) =>
       p === product ? { ...p, stock: p.stock - quantity } : p,
     ),
@@ -71,9 +133,19 @@ function sell(
   };
 }
 
-function reportEntries(entries: Entry[], from: string, to: string, type: number) {
-  return entries.filter(e => (!from || e.date >= from) && (!to || e.date <= to)
-    && (!type || Math.sign(e.value) === type))
+function reportEntries(
+  entries: Entry[],
+  from: string,
+  to: string,
+  type: number,
+) {
+  return entries
+    .filter(
+      (e) =>
+        (!from || e.date >= from) &&
+        (!to || e.date <= to) &&
+        (!type || Math.sign(e.value) === type),
+    )
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
@@ -83,12 +155,19 @@ function cashCsv(entries: Entry[]) {
     const safe = /^\s*[=+@-]/.test(text) ? "'" + text : text;
     return '"' + safe.replace(/"/g, '""') + '"';
   }
-  const lines = entries.map(e => [
-    e.date.split("-").reverse().join("/"),
-    e.value > 0 ? "Entrada" : "Saída",
-    field(e.description), field(e.category),
-    e.sale ? "Venda" : "Manual",
-    (e.value / 100).toFixed(2).replace(".", ","),
-  ].join(";"));
-  return "\uFEFFData;Tipo;Descrição;Categoria;Origem;Valor (R$)\r\n" + lines.join("\r\n") + "\r\n";
+  const lines = entries.map((e) =>
+    [
+      e.date.split("-").reverse().join("/"),
+      e.value > 0 ? "Entrada" : "Saída",
+      field(e.description),
+      field(e.category),
+      e.sale ? "Venda" : e.billId ? "Despesa" : "Manual",
+      (e.value / 100).toFixed(2).replace(".", ","),
+    ].join(";"),
+  );
+  return (
+    "\uFEFFData;Tipo;Descrição;Categoria;Origem;Valor (R$)\r\n" +
+    lines.join("\r\n") +
+    "\r\n"
+  );
 }

@@ -61,6 +61,93 @@ async function test() {
     },
     400,
   );
+  const bill = { description: "Aluguel", category: "Operação", amount: 100000 };
+  await manager("bill", { bill }, 403);
+  await admin("bill", { bill: { ...bill, due: "2026-02-30" } }, 400);
+  await admin("bill", { bill: { ...bill, date: "2026-02-30" } }, 400);
+  await admin("bill", { bill: { ...bill, amount: 0 } }, 400);
+  const created = await admin("bill", { bill });
+  const id = created.state.bills[0].id;
+  assert.equal(created.state.bills[0].due, "");
+  assert.equal(created.state.entries.length, 2);
+  const expense = (view) =>
+    view.state.entries.filter((e) => e.billId === id).map((e) => e.value);
+  assert.deepEqual(expense(created), [-100000]);
+  assert.equal((await manager("state")).state.bills, undefined);
+  const pay = {
+    id,
+    balance: 100000,
+    entry: { value: -30000, date: "2026-01-01" },
+  };
+  await admin("pay", { ...pay, entry: { ...pay.entry, value: 30000 } }, 400);
+  await manager("pay", pay, 403);
+  await admin("delete", { id }, 400);
+  // Duas requisições com o mesmo saldo inicial não podem confirmar a mesma baixa.
+  const attempts = await Promise.all([
+    admin("pay", pay, null),
+    admin("pay", pay, null),
+  ]);
+  assert.deepEqual(attempts.map((x) => x.status).sort(), [200, 400]);
+  const paid = await admin("state");
+  const payment = paid.state.bills[0].payments[0];
+  assert.deepEqual(expense(paid), [-70000]);
+  assert.equal(payment.billId, id);
+  assert.equal(payment.value, -30000);
+  assert.equal(paid.state.entries.length, 2);
+  await admin("deleteBill", { id }, 400);
+  await admin(
+    "bill",
+    { id, revision: paid.revision, bill: { ...bill, amount: 29999 } },
+    400,
+  );
+  const correction = {
+    id: payment.id,
+    original: payment,
+    entry: { ...payment, value: -20000 },
+  };
+  await admin(
+    "edit",
+    { ...correction, entry: { ...payment, value: 100 } },
+    400,
+  );
+  await admin(
+    "edit",
+    { ...correction, entry: { ...payment, value: -100001 } },
+    400,
+  );
+  await admin("bill", { id, revision: created.revision, bill }, 400);
+  const corrected = await admin("edit", correction);
+  assert.deepEqual(expense(corrected), [-80000]);
+  await admin(
+    "pay",
+    { ...pay, balance: 80000, entry: { ...pay.entry, value: -80001 } },
+    400,
+  );
+  const settled = await admin("pay", {
+    ...pay,
+    balance: 80000,
+    entry: { ...pay.entry, value: -80000 },
+  });
+  assert.deepEqual(expense(settled), []);
+  assert.equal(settled.state.entries.length, 1);
+  await admin("pay", { ...pay, balance: 0 }, 400);
+  const renamed = await admin("bill", {
+    id,
+    revision: settled.revision,
+    bill: { ...bill, description: "Sala", due: "2026-01-20" },
+  });
+  assert.equal(
+    renamed.state.bills[0].payments.filter((e) => e.description === "Sala")
+      .length,
+    2,
+  );
+  for (const e of renamed.state.bills[0].payments)
+    await admin("delete", { id: e.id });
+  assert.deepEqual(expense(await admin("state")), [-100000]);
+  assert.deepEqual(expense(await admin("deleteBill", { id })), []);
+  console.log(
+    "OK despesas, pagamentos parciais, edição, quitação, exclusão e concorrência",
+  );
   await manager("receive", { name: "Livro", quantity: 1, price: 990 });
   const sale = { name: "Livro", quantity: 1 };
   const results = await Promise.all([
@@ -74,8 +161,13 @@ async function test() {
   assert.equal(state.entries[0].value, 990);
   assert.equal((await manager("state")).state.entries.length, 1);
   const saleEntry = (await admin("state")).state.entries[0];
-  const original = (await admin("state")).state.entries.find(e => !e.sale);
-  const entry = { description: "Corrigido", category: "Vendas", date: "2026-02-01", value: -1234 };
+  const original = (await admin("state")).state.entries.find((e) => !e.sale);
+  const entry = {
+    description: "Corrigido",
+    category: "Vendas",
+    date: "2026-02-01",
+    value: -1234,
+  };
   const edit = { id: original.id, original, entry };
   const blocked = { id: saleEntry.id, original: saleEntry, entry };
   await manager("edit", edit, 403);
@@ -84,8 +176,14 @@ async function test() {
   await admin("edit", edit, 400);
   const updated = (await admin("state")).state.entries;
   assert.equal(updated.length, 2);
-  assert.deepEqual(updated.find(e => e.id === original.id), { ...entry, id: original.id });
-  assert.deepEqual(updated.find(e => e.sale), saleEntry);
+  assert.deepEqual(
+    updated.find((e) => e.id === original.id),
+    { ...entry, id: original.id },
+  );
+  assert.deepEqual(
+    updated.find((e) => e.sale),
+    saleEntry,
+  );
   await admin("delete", { id: state.entries[0].id }, 400);
   await manager("resetVendor", { email: "admin@exemplo.com", password }, 400);
   const beforeReset = (await a("state")).state.entries;

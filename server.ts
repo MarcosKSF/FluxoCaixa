@@ -33,8 +33,7 @@ type Account = {
 };
 function user(email: string) {
   return db.prepare("SELECT * FROM users WHERE email=?").get(email) as
-    | Account
-    | undefined;
+    Account | undefined;
 }
 function hash(
   password: string,
@@ -71,15 +70,16 @@ function textField(value: unknown, max = 100) {
     fail("Campo inválido.");
   return value.trim();
 }
+function validDate(date: string) {
+  return (
+    typeof date === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(date) &&
+    Number.isFinite(Date.parse(date)) &&
+    new Date(date).toISOString().slice(0, 10) === date
+  );
+}
 function manual(data: Entry): Entry {
-  if (
-    typeof data.date !== "string" ||
-    !/^\d{4}-\d{2}-\d{2}$/.test(data.date) ||
-    !Number.isFinite(Date.parse(data.date)) ||
-    new Date(data.date).toISOString().slice(0, 10) !== data.date ||
-    !Number.isSafeInteger(data.value) ||
-    !data.value
-  )
+  if (!validDate(data.date) || !Number.isSafeInteger(data.value) || !data.value)
     fail("Data ou valor inválido.");
   return {
     date: data.date,
@@ -109,10 +109,18 @@ type Payload = {
   id: string;
   entry: Entry;
   original?: Entry;
+  bill: Bill;
+  balance: number;
   newPassword?: string;
   revision: number;
 };
-// O bloqueio é adquirido antes da leitura. Duas vendas nunca usam o mesmo saldo inicial.
+function localDay() {
+  return new Date().toLocaleDateString("sv-SE", {
+    timeZone: "America/Sao_Paulo",
+  });
+}
+
+// A transação começa antes da leitura para serializar vendas e baixas concorrentes.
 function change(action: string, b: Payload, account: Account) {
   const isGeneral = account.role === "geral";
   let next: Ledger | undefined;
@@ -120,15 +128,75 @@ function change(action: string, b: Payload, account: Account) {
   try {
     const current = ledger();
     const state: Ledger = JSON.parse(current.data);
-    if (action === "sell") {
-      next = sell(
-        state,
-        textField(b.name, 60),
-        b.quantity,
-        new Date().toLocaleDateString("sv-SE", {
-          timeZone: "America/Sao_Paulo",
-        }),
-      );
+    const bills = state.bills ?? [];
+    function balance(id: string, except?: string) {
+      const bill = bills.find((x) => x.id === id);
+      if (!bill) fail("Despesa indisponível.");
+      return billBalance(bill, state.entries, except);
+    }
+    if (action === "bill" && isGeneral) {
+      const draft = b.bill;
+      if (
+        !draft ||
+        !Number.isSafeInteger(draft.amount) ||
+        draft.amount <= 0 ||
+        draft.amount > 99999999900
+      )
+        fail("Valor da despesa inválido.");
+      const due = draft.due ?? "";
+      if (due !== "" && !validDate(due)) fail("Vencimento inválido.");
+      const id = b.id || cryptoApi.randomUUID();
+      if (b.id) {
+        const original = bills.find((x) => x.id === id);
+        if (!original || b.revision !== current.revision)
+          fail("Reabra a despesa para atualizar os dados.");
+        if (draft.amount < original.amount - balance(id))
+          fail("O total não pode ser menor que o valor já pago.");
+      }
+      const date =
+        draft.date ?? bills.find((x) => x.id === id)?.date ?? localDay();
+      if (!validDate(date)) fail("Data de lançamento inválida.");
+      const bill = {
+        id,
+        date,
+        due,
+        amount: draft.amount,
+        description: textField(draft.description, 80),
+        category: textField(draft.category),
+      };
+      next = {
+        ...state,
+        bills: [bill, ...bills.filter((x) => x.id !== id)],
+        entries: state.entries.map((e) =>
+          e.billId === id
+            ? { ...e, description: bill.description, category: bill.category }
+            : e,
+        ),
+      };
+    } else if (action === "deleteBill" && isGeneral) {
+      if (
+        !bills.some((x) => x.id === b.id) ||
+        state.entries.some((e) => e.billId === b.id)
+      )
+        fail("Remova os pagamentos vinculados antes de excluir a despesa.");
+      next = { ...state, bills: bills.filter((x) => x.id !== b.id) };
+    } else if (action === "pay" && isGeneral) {
+      const bill = bills.find((x) => x.id === b.id);
+      if (!bill || !b.entry || balance(b.id) !== b.balance)
+        fail("Saldo alterado. Reabra a despesa.");
+      const payment = manual({
+        ...b.entry,
+        description: bill.description,
+        category: bill.category,
+      });
+      if (payment.value >= 0 || -payment.value > b.balance)
+        fail("Pagamento inválido ou superior ao saldo.");
+      next = {
+        ...state,
+        entries: [{ ...payment, billId: bill.id }, ...state.entries],
+      };
+    } else if (action === "sell") {
+      next = sell(state, textField(b.name, 60), b.quantity, localDay());
       next.entries[0].seller = account.email;
       // Um e-mail reutilizado após a revogação não herda as vendas da conta anterior.
       next.entries[0].sellerId = account.account_id;
@@ -139,12 +207,26 @@ function change(action: string, b: Payload, account: Account) {
       next = { ...state, entries: [manual(b.entry), ...state.entries] };
     } else if (action === "edit" && isGeneral) {
       const item = state.entries.find((e) => e.id === b.id && !e.sale);
-      if (!b.id || !item) return fail("Lançamento indisponível.");
+      if (!b.id || !item) fail("Lançamento indisponível.");
       const old = b.original;
-      if (!old || old.date !== item.date || old.value !== item.value ||
-          old.description !== item.description || old.category !== item.category)
+      if (
+        !old ||
+        old.date !== item.date ||
+        old.value !== item.value ||
+        old.description !== item.description ||
+        old.category !== item.category
+      )
         fail("Lançamento alterado. Feche e abra novamente para revisar.");
-      Object.assign(item, manual(b.entry), { id: b.id });
+      const changed = manual(b.entry);
+      if (
+        item.billId &&
+        (changed.value >= 0 ||
+          -changed.value > balance(item.billId, b.id) ||
+          changed.description !== item.description ||
+          changed.category !== item.category)
+      )
+        fail("Confira o saldo e os dados da despesa.");
+      Object.assign(item, changed, { id: b.id });
       next = state;
     } else if (action === "delete" && isGeneral) {
       if (!b.id || !state.entries.some((e) => e.id === b.id && !e.sale))
@@ -359,8 +441,10 @@ const server = http.createServer(async (req, res) => {
         b.revision !== revision ||
         b.email !== account.email
       ) {
-        const state: Ledger = JSON.parse(data);
-        if (account.role !== "geral")
+        const stored: Ledger = JSON.parse(data);
+        const state = account.role === "geral" ? cashView(stored) : stored;
+        if (account.role !== "geral") {
+          delete state.bills;
           state.entries = state.entries.filter(
             (e) =>
               e.sale &&
@@ -368,6 +452,7 @@ const server = http.createServer(async (req, res) => {
                 (e.seller === account.email &&
                   e.sellerId === account.account_id)),
           );
+        }
         for (const entry of state.entries) delete entry.sellerId;
         res.end(
           JSON.stringify({

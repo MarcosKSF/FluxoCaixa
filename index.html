@@ -56,6 +56,7 @@
         <nav>
           <button id="admin">Admin Geral</button
           ><button id="cash">Fluxo de caixa</button
+          ><button id="expenses" hidden>Despesas</button
           ><button id="stock">Estoque</button><button id="sales">Vendas</button>
           <button id="accounts">Acessos</button>
         </nav>
@@ -85,8 +86,15 @@
             </div>
             <div id="report" hidden>
               <div class="row">
-                <label>Data inicial<input id="fromDate" type="date" max="9999-12-31" /></label>
-                <label>Data final<input id="toDate" type="date" max="9999-12-31" /></label>
+                <label
+                  >Data inicial<input
+                    id="fromDate"
+                    type="date"
+                    max="9999-12-31"
+                /></label>
+                <label
+                  >Data final<input id="toDate" type="date" max="9999-12-31"
+                /></label>
                 <button id="clearDates" type="button">Limpar datas</button>
                 <button id="exportCsv" type="button">Exportar CSV</button>
               </div>
@@ -107,6 +115,18 @@
               </table>
             </div>
           </article>
+        </section>
+        <section id="bills" hidden>
+          <div class="row">
+            <h2>Despesas</h2>
+            <button id="newBill">＋ Nova despesa</button>
+          </div>
+          <p>
+            O cadastro gera uma saída pelo valor total. Cada baixa reduz essa
+            mesma saída, sem gerar entrada.
+          </p>
+          <article id="billSummary" class="row"></article>
+          <div id="billList"></div>
         </section>
         <section id="inventory" hidden>
           <h2>Estoque</h2>
@@ -267,6 +287,51 @@
         <div class="row">
           <button type="button" id="cancel">Cancelar</button
           ><button>Salvar</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="billDialog">
+      <form id="billForm">
+        <h3 id="billTitle"></h3>
+        <label
+          >Descrição<input
+            id="billName"
+            required
+            maxlength="80"
+            pattern=".*\S.*"
+        /></label>
+        <label
+          >Categoria<select id="billCategory">
+            <option>Operação</option>
+            <option>Serviços</option>
+            <option>Outros</option>
+          </select></label
+        >
+        <label
+          >Valor total (R$)<input
+            id="billAmount"
+            required
+            type="number"
+            min="0.01"
+            max="999999999"
+            step="0.01"
+        /></label>
+        <label
+          >Data de lançamento<input
+            id="billDate"
+            type="date"
+            required
+            max="9999-12-31"
+        /></label>
+        <label
+          >Vencimento (opcional)<input
+            id="billDue"
+            type="date"
+            max="9999-12-31"
+        /></label>
+        <div class="row">
+          <button type="button" id="cancelBill">Cancelar</button
+          ><button>Salvar despesa</button>
         </div>
       </form>
     </dialog>
