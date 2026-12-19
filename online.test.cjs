@@ -40,9 +40,21 @@ async function test() {
   await assert.rejects(api("sell", item, "b"), /Estoque/);
   assert.equal((await api("state")).state.entries[0].value, 200);
   const saleEntry = (await api("state")).state.entries[0];
-  await api("entry", { entry: { description: "Inicial", category: "Outros", date: "2026-01-01", value: 100 } });
-  const original = (await api("state")).state.entries.find(e => !e.sale);
-  const entry = { description: "Corrigido", category: "Vendas", date: "2026-02-01", value: -1234 };
+  await api("entry", {
+    entry: {
+      description: "Inicial",
+      category: "Outros",
+      date: "2026-01-01",
+      value: 100,
+    },
+  });
+  const original = (await api("state")).state.entries.find((e) => !e.sale);
+  const entry = {
+    description: "Corrigido",
+    category: "Vendas",
+    date: "2026-02-01",
+    value: -1234,
+  };
   const edit = { id: original.id, original, entry };
   const blocked = { id: saleEntry.id, original: saleEntry, entry };
   assert.equal((await api("edit", edit, "b")).status, 403);
@@ -51,8 +63,83 @@ async function test() {
   await assert.rejects(api("edit", edit));
   const updated = (await api("state")).state.entries;
   assert.equal(updated.length, 2);
-  assert.deepEqual(updated.find(e => e.id === original.id), { ...entry, id: original.id });
-  assert.deepEqual(updated.find(e => e.sale), saleEntry);
+  assert.deepEqual(
+    updated.find((e) => e.id === original.id),
+    { ...entry, id: original.id },
+  );
+  assert.deepEqual(
+    updated.find((e) => e.sale),
+    saleEntry,
+  );
+  // Instalação sobre uma base com contas, venda e lançamento manual.
+  const snapshot = async () =>
+    (
+      await db.query(
+        "select (select jsonb_agg(a) from shalom.accounts a) as users,(select jsonb_agg(e) from shalom.entries e) as entries,(select revision from shalom.version) as rev",
+      )
+    ).rows;
+  const before = await snapshot();
+  await db.exec(require("fs").readFileSync("expenses.sql", "utf8"));
+  assert.deepEqual(await snapshot(), before);
+  const expenses = async (action, data = {}, sid = "a") =>
+    (
+      await db.query("select public.shalom_expenses($1,$2,$3,'ip') as data", [
+        action,
+        JSON.stringify(data),
+        sid,
+      ])
+    ).rows[0].data;
+  const bill = {
+    description: "Aluguel",
+    category: "Operação",
+    date: "2026-01-01",
+    due: "",
+    amount: 100000,
+  };
+  assert.equal((await expenses("bill", { bill }, "b")).status, 403);
+  assert.equal((await expenses("bill", { bill }, "invalid")).status, 401);
+  const start = await expenses("bill", { bill });
+  const id = start.state.bills[0].id;
+  const values = (v) =>
+    v.state.entries.filter((e) => e.billId === id).map((e) => e.value);
+  assert.deepEqual(values(start), [-100000]);
+  assert.equal((await expenses("state", {}, "b")).state.bills, undefined);
+  const pay = {
+    id,
+    balance: 100000,
+    entry: { date: "2026-01-05", value: -30000 },
+  };
+  const part = await expenses("pay", pay);
+  assert.deepEqual(values(part), [-70000]);
+  await assert.rejects(expenses("pay", pay));
+  await assert.rejects(expenses("deleteBill", { id }));
+  const p = part.state.bills[0].payments[0];
+  const mod = { id: p.id, original: p, entry: { ...p, value: -25000 } };
+  const corrected = await expenses("edit", mod);
+  assert.deepEqual(values(corrected), [-75000]);
+  await assert.rejects(expenses("edit", mod));
+  const full = await expenses("pay", {
+    ...pay,
+    balance: 75000,
+    entry: { ...pay.entry, value: -75000 },
+  });
+  assert.deepEqual(values(full), []);
+  for (const payment of full.state.bills[0].payments)
+    await expenses("delete", { id: payment.id });
+  const edited = await expenses("bill", {
+    id,
+    bill: { ...bill, amount: 5000, due: "2026-02-15" },
+    revision: (await expenses("state")).revision,
+  });
+  assert.deepEqual(values(edited), [-5000]);
+  assert.deepEqual(
+    (await expenses("deleteBill", { id })).state.entries,
+    updated,
+  );
+  assert.deepEqual((await snapshot())[0].users, before[0].users);
+  console.log(
+    "OK instalação sem alteração de dados e ciclo de despesas no PostgreSQL",
+  );
   await api("resetVendor", { email: "v@teste.com", password: "0070" }, "b");
   assert.equal((await api("state", {}, "c")).status, 401);
   await api("login", { email: "v@teste.com", password: "0070" }, "c");
@@ -70,7 +157,8 @@ async function test() {
       delivered.push(b.text.match(/[a-f0-9]{64}/)[0]);
       return Response.json({});
     }
-    return Response.json(await api(b.action, b.body, b.session_key));
+    assert.ok(String(url).endsWith("/rpc/shalom_expenses"));
+    return Response.json(await expenses(b.action, b.body, b.session_key));
   };
   async function web(action, data) {
     const response = await worker.fetch(

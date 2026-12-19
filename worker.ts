@@ -31,6 +31,9 @@ export default {
         "state",
         "sell",
         "receive",
+        "bill",
+        "pay",
+        "deleteBill",
         "entry",
         "edit",
         "delete",
@@ -71,7 +74,7 @@ export default {
       if (env.SUPABASE_KEY.startsWith("eyJ"))
         auth.Authorization = "Bearer " + env.SUPABASE_KEY;
       const response = await fetch(
-        env.SUPABASE_URL + "/rest/v1/rpc/shalom_api",
+        env.SUPABASE_URL + "/rest/v1/rpc/shalom_expenses",
         {
           method: "POST",
           headers: auth,
