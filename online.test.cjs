@@ -36,10 +36,19 @@ async function test() {
   const item = { name: "Teste", price: 200, quantity: 1 };
   assert.equal((await api("receive", item, "c")).status, 403);
   await api("receive", item, "b");
-  await api("sell", item, "c");
-  await assert.rejects(api("sell", item, "b"), /Estoque/);
+  await assert.rejects(api("sell", item, "c"), /nome do cliente/);
+  await assert.rejects(
+    api("sell", { ...item, customerName: "   " }, "c"),
+    /nome do cliente/,
+  );
+  await api("sell", { ...item, customerName: "  Ana Júlia " }, "c");
+  await assert.rejects(
+    api("sell", { ...item, customerName: "José" }, "b"),
+    /Estoque/,
+  );
   assert.equal((await api("state")).state.entries[0].value, 200);
   const saleEntry = (await api("state")).state.entries[0];
+  assert.equal(saleEntry.sale.customerName, "Ana Júlia");
   await api("entry", {
     entry: {
       description: "Inicial",

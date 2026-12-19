@@ -25,6 +25,7 @@ create table if not exists shalom.recovery(
 create or replace function public.shalom_api(action text, body jsonb, session_key text, client_ip text)
 returns jsonb language plpgsql security definer set search_path=pg_catalog,shalom,extensions as $$
 declare
+ customer text:=regexp_replace(body->>'customerName','^[[:space:]]+|[[:space:]]+$','','g');
  actor accounts%rowtype; p products%rowtype; rev bigint; qty bigint; amount bigint;
  addr text:=lower(trim(body->>'email')); pw text:=body->>'password';
  product text:=trim(body->>'name'); e jsonb:=body->'entry'; tries int;
@@ -90,6 +91,9 @@ begin
    if p.name is null then insert into products values(product,amount,qty);
    else update products set stock=stock+qty where name=p.name; end if;
   else
+   if jsonb_typeof(body->'customerName') is distinct from 'string' or length(customer) not between 1 and 80 then
+    raise exception 'Informe o nome do cliente com até 80 caracteres.';
+   end if;
    if p.name is null or p.stock<qty then raise exception 'Estoque insuficiente.'; end if;
    amount:=qty*p.price;
    if amount>9007199254740991 then raise exception 'Valor acima do limite.'; end if;
@@ -97,7 +101,7 @@ begin
    insert into entries(seller_id,item) values(actor.id,jsonb_build_object(
     'seller',actor.email,'value',amount,'date',(now() at time zone 'America/Sao_Paulo')::date,
     'category','Vendas','description',qty||' × '||p.name,
-    'sale',jsonb_build_object('product',p.name,'quantity',qty,'price',p.price)));
+    'sale',jsonb_build_object('customerName',customer,'product',p.name,'quantity',qty,'price',p.price)));
   end if;
  elsif action in ('entry','edit') and actor.role='geral' then
   amount:=(e->>'value')::bigint;

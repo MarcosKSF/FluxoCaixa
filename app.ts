@@ -213,7 +213,7 @@ function renderTrade() {
       "#history",
       sale.date.split("-").reverse().join("/") +
         " · " +
-        sale.description +
+        entryDescription(sale) +
         (sale.seller ? " · " + sale.seller : ""),
       money(sale.value),
     );
@@ -247,10 +247,15 @@ $("#sell").onsubmit = async (e) => {
   if (
     await send(
       "sell",
-      { name: choice.value, quantity: input("#qty").valueAsNumber },
+      {
+        customerName: input("#customerName").value.trim(),
+        name: choice.value,
+        quantity: input("#qty").valueAsNumber,
+      },
       "Venda registrada.",
     )
   ) {
+    input("#customerName").value = "";
     input("#qty").value = "1";
     preview();
   }
@@ -323,7 +328,7 @@ function renderFinance() {
     const row = body.insertRow();
     for (const field of [
       item.date.split("-").reverse().join("/"),
-      item.billId ? item.description + " · Despesa" : item.description,
+      item.billId ? item.description + " · Despesa" : entryDescription(item),
       item.category,
       money(item.value),
     ]) {

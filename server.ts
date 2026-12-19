@@ -33,7 +33,8 @@ type Account = {
 };
 function user(email: string) {
   return db.prepare("SELECT * FROM users WHERE email=?").get(email) as
-    Account | undefined;
+    | Account
+    | undefined;
 }
 function hash(
   password: string,
@@ -104,6 +105,7 @@ type Payload = {
   email: string;
   password: string;
   name: string;
+  customerName: string;
   price: number;
   quantity: number;
   id: string;
@@ -196,7 +198,13 @@ function change(action: string, b: Payload, account: Account) {
         entries: [{ ...payment, billId: bill.id }, ...state.entries],
       };
     } else if (action === "sell") {
-      next = sell(state, textField(b.name, 60), b.quantity, localDay());
+      next = sell(
+        state,
+        textField(b.name, 60),
+        b.quantity,
+        localDay(),
+        b.customerName,
+      );
       next.entries[0].seller = account.email;
       // Um e-mail reutilizado após a revogação não herda as vendas da conta anterior.
       next.entries[0].sellerId = account.account_id;

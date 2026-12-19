@@ -9,7 +9,12 @@ type Entry = {
   description: string;
   category: string;
   value: number;
-  sale?: { product: string; quantity: number; price: number };
+  sale?: {
+    customerName?: string;
+    product: string;
+    quantity: number;
+    price: number;
+  };
 };
 type Bill = {
   date?: string;
@@ -109,7 +114,14 @@ function sell(
   name: string,
   quantity: number,
   date: string,
+  customerName: string,
 ): Ledger {
+  if (
+    typeof customerName !== "string" ||
+    !customerName.trim() ||
+    customerName.trim().length > 80
+  )
+    throw Error("Informe o nome do cliente com até 80 caracteres.");
   validateUnits(quantity);
   const product = state.products.find((p) => p.name === name);
   if (!product) throw Error("Selecione um produto.");
@@ -122,7 +134,12 @@ function sell(
     description: quantity + " × " + name,
     category: "Vendas",
     value,
-    sale: { product: name, quantity, price: product.price },
+    sale: {
+      customerName: customerName.trim(),
+      product: name,
+      quantity,
+      price: product.price,
+    },
   };
   return {
     ...state,
@@ -149,6 +166,12 @@ function reportEntries(
     .sort((a, b) => b.date.localeCompare(a.date));
 }
 
+// Vendas anteriores ao cadastro do cliente mantêm a descrição original.
+function entryDescription(entry: Entry) {
+  const customer = entry.sale?.customerName;
+  return customer ? customer + " · " + entry.description : entry.description;
+}
+
 function cashCsv(entries: Entry[]) {
   function field(text: string) {
     // Não interpretar descrições como fórmulas no Excel.
@@ -159,7 +182,7 @@ function cashCsv(entries: Entry[]) {
     [
       e.date.split("-").reverse().join("/"),
       e.value > 0 ? "Entrada" : "Saída",
-      field(e.description),
+      field(entryDescription(e)),
       field(e.category),
       e.sale ? "Venda" : e.billId ? "Despesa" : "Manual",
       (e.value / 100).toFixed(2).replace(".", ","),

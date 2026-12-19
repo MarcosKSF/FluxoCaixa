@@ -331,10 +331,9 @@ h1 {
 /* Mantém os campos dentro das colunas, inclusive com zoom. */
 #receive {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(160px, 1fr) minmax(
-      120px,
-      1fr
-    ) auto;
+  grid-template-columns:
+    minmax(0, 2fr) minmax(160px, 1fr) minmax(120px, 1fr)
+    auto;
 }
 .trade input,
 .trade select {
@@ -410,4 +409,25 @@ h1 {
 }
 #billList details .row {
   margin-top: 10px;
+}
+
+#sell {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 120px auto auto;
+}
+#sell strong {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 1000px) {
+  #sell {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #confirmSale {
+    grid-column: 1/-1;
+  }
+}
+@media (max-width: 560px) {
+  #sell {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -11,7 +11,7 @@ const initial: Ledger = {
   ],
 };
 const stocked = receive(receive(initial, "Café", 1299, 3), "Chá", 500, 1);
-const sold = sell(stocked, "Café", 2, "2026-01-02");
+const sold = sell(stocked, "Café", 2, "2026-01-02", "  Ana Júlia  ");
 function check(ok: boolean, label: string) {
   if (!ok) throw Error(label);
   console.log("OK", label);
@@ -37,12 +37,18 @@ check(
 );
 check(receive(sold, " café ", 1299, 4).products[0].stock === 5, "Reposição");
 check(
-  sell(sold, "Café", 1, "2026-01-03").products[0].stock === 0,
+  sell(sold, "Café", 1, "2026-01-03", "  Ana Júlia  ").products[0].stock === 0,
   "Última unidade",
 );
 for (const n of [2, 0, -1, 0.5, NaN])
-  rejects(() => sell(sold, "Café", n, "2026-01-03"), "Venda inválida " + n);
-rejects(() => sell(sold, "Outro", 1, ""), "Produto desconhecido");
+  rejects(
+    () => sell(sold, "Café", n, "2026-01-03", "  Ana Júlia  "),
+    "Venda inválida " + n,
+  );
+rejects(
+  () => sell(sold, "Outro", 1, "", "  Ana Júlia  "),
+  "Produto desconhecido",
+);
 rejects(() => receive(sold, "Café", 100, 2), "Preço divergente");
 check(
   stocked.products[0].stock === 3 &&
@@ -59,6 +65,7 @@ rejects(
       "Livro",
       2,
       "2026-01-03",
+      "Ana",
     ),
   "Total acima do limite seguro",
 );
@@ -106,7 +113,7 @@ check(
 );
 check(
   cashCsv(period).split("\r\n")[1] ===
-    '02/01/2026;Entrada;"2 × Café";"Vendas";Venda;25,98',
+    '02/01/2026;Entrada;"Ana Júlia · 2 × Café";"Vendas";Venda;25,98',
   "Linha CSV com data brasileira, acentos e colunas na ordem esperada",
 );
 
@@ -190,7 +197,30 @@ check(
   "Quitação prevalece sobre vencimento",
 );
 check(
-  sell({ ...stocked, bills: [rent] }, "Café", 1, "2026-01-02").bills?.[0].id ===
-    rent.id,
+  sell({ ...stocked, bills: [rent] }, "Café", 1, "2026-01-02", "  Ana Júlia  ")
+    .bills?.[0].id === rent.id,
   "Venda preserva as despesas",
+);
+
+check(
+  sold.entries[0].sale?.customerName === "Ana Júlia",
+  "Nome salvo sem espaços nas pontas",
+);
+for (const invalid of ["", "   ", "x".repeat(81)])
+  rejects(
+    () => sell(stocked, "Café", 1, "2026-01-02", invalid),
+    "Nome inválido",
+  );
+check(
+  entryDescription({
+    ...sold.entries[0],
+    sale: { product: "Café", price: 1299, quantity: 2 },
+  }) === "2 × Café",
+  "Venda anterior sem nome",
+);
+check(
+  cashCsv(sell(stocked, "Café", 1, "2026-01-02", "=Teste").entries).includes(
+    "'=Teste",
+  ),
+  "Nome seguro no CSV",
 );

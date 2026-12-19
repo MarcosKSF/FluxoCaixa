@@ -165,6 +165,17 @@
           <article>
             <h3>Nova venda</h3>
             <form id="sell" class="trade">
+              <label
+                >Nome do cliente<input
+                  id="customerName"
+                  name="customerName"
+                  autocomplete="off"
+                  placeholder="Nome ou apelido"
+                  required
+                  maxlength="80"
+                  pattern=".*\S.*"
+                  title="Informe o nome do cliente"
+              /></label>
               <label>Produto<select id="choice" required></select></label>
               <label
                 >Quantidade<input

@@ -149,7 +149,8 @@ async function test() {
     "OK despesas, pagamentos parciais, edição, quitação, exclusão e concorrência",
   );
   await manager("receive", { name: "Livro", quantity: 1, price: 990 });
-  const sale = { name: "Livro", quantity: 1 };
+  await a("sell", { name: "Livro", quantity: 1 }, 400);
+  const sale = { name: "Livro", quantity: 1, customerName: "  João Silva " };
   const results = await Promise.all([
     a("sell", sale, null),
     b("sell", sale, null),
@@ -158,6 +159,7 @@ async function test() {
   const { state } = await admin("state");
   assert.equal(state.products[0].stock, 0);
   assert.equal(state.entries.length, 2);
+  assert.equal(state.entries[0].sale.customerName, "João Silva");
   assert.equal(state.entries[0].value, 990);
   assert.equal((await manager("state")).state.entries.length, 1);
   const saleEntry = (await admin("state")).state.entries[0];
