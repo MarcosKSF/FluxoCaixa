@@ -204,6 +204,118 @@ async function test() {
   assert.equal((await a("state")).state.entries.length, 0);
   await manager("remove", { email: originalSeller });
   await manager("create", { email: "6@teste.com", password });
+  await manager("receive", { name: "Suco", quantity: 4, price: 500 });
+  await manager("receive", { name: "Pão", quantity: 2, price: 250 });
+  const order = {
+    paymentMethod: "Pix",
+    customer: "  João da Silva  ",
+    orderId: "1".repeat(32),
+    items: [
+      { product: "Suco", quantity: 2, price: 500 },
+      { product: "Pão", quantity: 2, price: 250 },
+    ],
+  };
+  const prior = await admin("state");
+  for (const paymentMethod of [undefined, "", "Outro"])
+    await manager("checkout", { ...order, paymentMethod }, 400);
+  await manager(
+    "checkout",
+    { ...order, items: [order.items[0], { ...order.items[1], quantity: 3 }] },
+    400,
+  );
+  assert.deepEqual((await admin("state")).state, prior.state);
+  const purchases = await Promise.all([
+    manager("checkout", order, null),
+    manager("checkout", order, null),
+  ]);
+  assert.deepEqual(purchases.map((x) => x.status).sort(), [200, 400]);
+  const afterOrder = await admin("state");
+  assert.equal(afterOrder.state.entries.length, prior.state.entries.length + 1);
+  assert.equal(afterOrder.state.entries[0].value, 1500);
+  assert.deepEqual(afterOrder.state.entries[0].sale.items, order.items);
+  assert.equal(afterOrder.state.entries[0].sale.customer, "João da Silva");
+  assert.equal(afterOrder.state.entries[0].sale.paymentMethod, "Pix");
+  assert.equal(
+    afterOrder.state.products.find((p) => p.name === "Suco").stock,
+    2,
+  );
+  assert.equal(
+    afterOrder.state.products.find((p) => p.name === "Pão").stock,
+    0,
+  );
+  const vendor = client();
+  await vendor("login", { email: "6@teste.com", password });
+  const target = afterOrder.state.entries[0];
+  const changeSale = {
+    ...order,
+    id: target.id,
+    revision: 0,
+    items: [{ ...order.items[0], quantity: 3 }],
+    paymentMethod: "Vale",
+    customer: "Ana",
+  };
+  for (const op of ["editSale", "deleteSale"])
+    await vendor(op, changeSale, 403);
+  await manager(
+    "editSale",
+    { ...changeSale, items: [{ ...order.items[0], quantity: 5 }] },
+    400,
+  );
+  assert.deepEqual((await admin("state")).state, afterOrder.state);
+  const originalProduct = afterOrder.state.products.find(
+    (p) => p.name === "Suco",
+  );
+  const product = { ...originalProduct, price: 700 };
+  for (const op of ["editStock", "deleteStock"])
+    await vendor(op, { originalProduct, product }, 403);
+  await admin(
+    "editStock",
+    { originalProduct, product: { ...product, name: "Outro" } },
+    400,
+  );
+  const repriced = await manager("editStock", { originalProduct, product });
+  assert.deepEqual(repriced.state.entries[0], target);
+  await admin("deleteStock", { originalProduct }, 400);
+  const fixed = await admin("editSale", changeSale);
+  const updatedSale = fixed.state.entries[0];
+  assert.equal(updatedSale.seller, target.seller);
+  assert.equal(updatedSale.date, target.date);
+  assert.equal(updatedSale.id, target.id);
+  assert.equal(updatedSale.sale.customer, "Ana");
+  assert.equal(updatedSale.sale.paymentMethod, "Vale");
+  assert.equal(updatedSale.value, 1500);
+  assert.equal(fixed.state.products.find((p) => p.name === "Pão").stock, 2);
+  await manager("deleteSale", changeSale, 400);
+  const removed = await manager("deleteSale", { id: target.id, revision: 1 });
+  const restored = removed.state.products.find((p) => p.name === "Suco");
+  assert.deepEqual(restored, { ...product, stock: 4 });
+  const renamedProduct = { name: "Suco natural", price: 800, stock: 0 };
+  await manager(
+    "editStock",
+    { originalProduct: restored, product: { ...renamedProduct, stock: -1 } },
+    400,
+  );
+  await admin(
+    "editStock",
+    { originalProduct: restored, product: { ...renamedProduct, name: "pão" } },
+    400,
+  );
+  await admin("editStock", {
+    originalProduct: restored,
+    product: renamedProduct,
+  });
+  const noJuice = await manager("deleteStock", {
+    originalProduct: renamedProduct,
+  });
+  assert.ok(
+    !noJuice.state.products.some((p) => p.name === renamedProduct.name),
+  );
+  console.log(
+    "OK estoque local: permissões, saldo absoluto, conflitos e preço histórico",
+  );
+  assert.deepEqual((await admin("state")).state.entries, prior.state.entries);
+  await manager("deleteSale", { id: target.id, revision: 1 }, 400);
+  console.log("OK comanda local, permissões, alteração, exclusão e estoque");
   await admin("password", { password: "0900" });
   await manager("state", {}, 401);
   await manager("login", { email: "adminvendas@exemplo.com", password }, 401);

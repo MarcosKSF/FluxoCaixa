@@ -30,6 +30,11 @@ export default {
         "logout",
         "state",
         "sell",
+        "checkout",
+        "editSale",
+        "deleteSale",
+        "editStock",
+        "deleteStock",
         "receive",
         "bill",
         "pay",
@@ -73,14 +78,23 @@ export default {
       };
       if (env.SUPABASE_KEY.startsWith("eyJ"))
         auth.Authorization = "Bearer " + env.SUPABASE_KEY;
+      const saleOperation = [
+        "checkout",
+        "editSale",
+        "deleteSale",
+        "editStock",
+        "deleteStock",
+      ].includes(action);
       const response = await fetch(
-        env.SUPABASE_URL + "/rest/v1/rpc/shalom_expenses",
+        env.SUPABASE_URL +
+          "/rest/v1/rpc/" +
+          (saleOperation ? "shalom_checkout" : "shalom_expenses"),
         {
           method: "POST",
           headers: auth,
           body: JSON.stringify({
-            action,
-            body,
+            action: saleOperation ? undefined : action,
+            body: saleOperation ? { ...body, operation: action } : body,
             session_key: key,
             client_ip: request.headers.get("CF-Connecting-IP") || "unknown",
           }),

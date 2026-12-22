@@ -172,15 +172,58 @@ function line(parent: string, left: string, right: string) {
   detail.textContent = right;
   row.append(left, detail);
   $(parent).append(row);
+  return row;
+}
+let editingSale: Entry | undefined;
+const stockEditor = $<HTMLDialogElement>("#stockEditor");
+let selectedStock: Product | undefined;
+function editStock(product: Product) {
+  selectedStock = product;
+  const linked = state.entries.some((e) =>
+    saleItems(e).some((i) => i.product === product.name),
+  );
+  input("#stockName").value = product.name;
+  input("#stockName").readOnly = linked;
+  $("#stockHint").hidden = !linked;
+  input("#stockPrice").value = (product.price / 100).toFixed(2);
+  input("#stockCount").value = String(product.stock);
+  stockEditor.showModal();
+}
+$("#cancelStock").onclick = () => stockEditor.close();
+$("#stockForm").onsubmit = async (e) => {
+  e.preventDefault();
+  if (!selectedStock || !canManageStockAndSales()) return;
+  const product = {
+    name: input("#stockName").value.trim(),
+    price: Math.round(input("#stockPrice").valueAsNumber * 100),
+    stock: input("#stockCount").valueAsNumber,
+  };
+  if (
+    await send(
+      "editStock",
+      { originalProduct: selectedStock, product },
+      "Estoque atualizado.",
+    )
+  )
+    stockEditor.close();
+};
+// Reconstruído uma vez por atualização do estoque, não a cada tecla ou linha.
+const catalogByName = new Map<string, Product>();
+let staleSale = false;
+function canManageStockAndSales() {
+  return role === "geral" || role === "adminvendas";
 }
 const choice = $<HTMLSelectElement>("#choice");
 function preview() {
-  const p = state.products.find((p) => p.name === choice.value);
+  const p = catalogByName.get(choice.value);
   const qty = input("#qty");
-  qty.max = String(p?.stock ?? 0);
-  $("#available").textContent = p
-    ? p.stock + " disponíveis · " + money(p.price) + " por unidade"
-    : "Nenhum produto disponível. Adicione unidades no estoque.";
+  const left = p ? p.stock - (cart.get(p.name)?.quantity || 0) : 0;
+  qty.max = String(Math.max(0, left));
+  $("#available").textContent = staleSale
+    ? "Venda alterada ou excluída. Cancele a alteração e confira o histórico."
+    : p
+      ? Math.max(0, left) + " disponíveis · " + money(p.price) + " por unidade"
+      : "Nenhum produto disponível. Adicione unidades no estoque.";
   $("#sum").textContent = money((p?.price ?? 0) * (qty.valueAsNumber || 0));
   $<HTMLButtonElement>("#confirmSale").disabled = !p || !qty.validity.valid;
 }
@@ -194,29 +237,95 @@ function renderTrade() {
     : "Nenhum produto cadastrado.";
   for (const p of state.products) {
     $("#names").append(new Option(p.name, p.name));
+    const row = line(
+      "#products",
+      p.name,
+      money(p.price) + " · " + p.stock + " un.",
+    );
+    if (canManageStockAndSales()) {
+      const edit = document.createElement("button");
+      edit.textContent = "Editar";
+      edit.onclick = () => editStock(p);
+      const remove = document.createElement("button");
+      remove.textContent = "Excluir";
+      remove.className = "deleteStock";
+      remove.onclick = () => {
+        if (
+          confirm(
+            "Excluir " +
+              p.name +
+              " do estoque? Serão removidas " +
+              p.stock +
+              " unidades. As vendas anteriores serão preservadas.",
+          )
+        )
+          send(
+            "deleteStock",
+            { originalProduct: p },
+            "Produto excluído do estoque.",
+          );
+      };
+      row.append(edit, remove);
+    }
+  }
+  const snapshot = saleCatalog(state, editingSale);
+  staleSale = snapshot === null;
+  const catalog = snapshot ?? [];
+  catalogByName.clear();
+  for (const product of catalog) catalogByName.set(product.name, product);
+  for (const p of catalog) {
     if (p.stock) choice.add(new Option(p.name, p.name));
-    line("#products", p.name, money(p.price) + " · " + p.stock + " un.");
   }
   // Ao esgotar o produto, evita lançar a próxima venda em outro item por engano.
   if (choice.options.length && (selected || needsChoice)) {
-    if (!state.products.some((p) => p.name === selected && p.stock)) {
+    if (!catalog.some((p) => p.name === selected && p.stock)) {
       choice.add(new Option("Selecione um produto", ""), 0);
       choice.value = "";
       needsChoice = true;
     } else choice.value = selected;
   }
-  preview();
+  renderCart();
   const sales = state.entries.filter((i) => i.sale);
   $("#history").textContent = sales.length ? "" : "Nenhuma venda registrada.";
-  for (const sale of sales)
-    line(
+  for (const sale of sales) {
+    const row = line(
       "#history",
       sale.date.split("-").reverse().join("/") +
         " · " +
         entryDescription(sale) +
+        (sale.sale && "paymentMethod" in sale.sale && sale.sale.paymentMethod
+          ? " · " + sale.sale.paymentMethod
+          : "") +
         (sale.seller ? " · " + sale.seller : ""),
       money(sale.value),
     );
+    if (canManageStockAndSales() && !editingSale && sale.id) {
+      const edit = document.createElement("button");
+      edit.textContent = "Alterar";
+      edit.onclick = () => beginSaleEdit(sale);
+      const remove = document.createElement("button");
+      remove.textContent = "Excluir";
+      remove.className = "deleteSale";
+      remove.onclick = async () => {
+        if (
+          !confirm(
+            "Excluir a venda de " +
+              money(sale.value) +
+              "?\n" +
+              sale.description +
+              "\nOs produtos voltarão ao estoque e a entrada será retirada do caixa.",
+          )
+        )
+          return;
+        await send(
+          "deleteSale",
+          { id: sale.id, revision: sale.saleRevision ?? 0 },
+          "Venda excluída e estoque recomposto.",
+        );
+      };
+      row.append(edit, remove);
+    }
+  }
 }
 choice.onchange = input("#qty").oninput = preview;
 input("#product").oninput = () => {
@@ -242,29 +351,226 @@ $("#receive").onsubmit = async (e) => {
   )
     $<HTMLFormElement>("#receive").reset();
 };
-$("#sell").onsubmit = async (e) => {
-  e.preventDefault();
-  if (
-    await send(
-      "sell",
-      {
-        customerName: input("#customerName").value.trim(),
-        name: choice.value,
-        quantity: input("#qty").valueAsNumber,
-      },
-      "Venda registrada.",
+// O rascunho pertence à tela de vendas. A atualização automática não deve apagá-lo.
+const cart = new Map<string, OrderItem>();
+const review = $<HTMLDialogElement>("#review");
+const finish = $<HTMLButtonElement>("#finishCart");
+const closeCart = $<HTMLButtonElement>("#closeCart");
+const customerName = input("#customerName");
+const paymentMethod = $<HTMLSelectElement>("#paymentMethod");
+for (const method of paymentMethods)
+  paymentMethod.add(new Option(method, method));
+paymentMethod.onchange = updateCart;
+function resetCustomerAndPayment() {
+  customerName.value = "";
+  paymentMethod.value = "";
+}
+let orderId = "";
+let submitting = false;
+// Guarda a comanda ainda não fechada, inclusive se o administrador cancelar a alteração.
+let draft:
+  | { items: OrderItem[]; customer: string; payment: string; id: string }
+  | undefined;
+function beginSaleEdit(entry: Entry) {
+  if (!canManageStockAndSales() || !entry.sale || editingSale || busy) return;
+  draft = {
+    items: Array.from(cart.values()),
+    customer: customerName.value,
+    payment: paymentMethod.value,
+    id: orderId,
+  };
+  editingSale = entry;
+  cart.clear();
+  for (const item of saleItems(entry)) cart.set(item.product, { ...item });
+  customerName.value = saleCustomer(entry) ?? "";
+  paymentMethod.value =
+    "paymentMethod" in entry.sale ? (entry.sale.paymentMethod ?? "") : "";
+  $("#cartTitle").textContent = "Alterar venda · " + money(entry.value);
+  $("#cancelSaleEdit").hidden = false;
+  closeCart.textContent = "Revisar alteração";
+  input("#qty").value = "1";
+  renderTrade();
+  $("#cartTitle").scrollIntoView({ block: "center" });
+}
+function endSaleEdit() {
+  if (!draft) return;
+  editingSale = undefined;
+  cart.clear();
+  for (const item of draft.items) cart.set(item.product, item);
+  orderId = draft.id;
+  customerName.value = draft.customer;
+  paymentMethod.value = draft.payment;
+  draft = undefined;
+  $("#cartTitle").textContent = "Nova comanda";
+  $("#cancelSaleEdit").hidden = true;
+  closeCart.textContent = "Fechar comanda";
+  renderTrade();
+}
+$("#cancelSaleEdit").onclick = endSaleEdit;
+function cartTotal() {
+  return Array.from(cart.values()).reduce(
+    (sum, i) => sum + i.quantity * i.price,
+    0,
+  );
+}
+function available(item: OrderItem) {
+  const p = catalogByName.get(item.product);
+  return p && p.price === item.price ? p.stock : 0;
+}
+function cartValid() {
+  return (
+    cart.size > 0 &&
+    Number.isSafeInteger(cartTotal()) &&
+    Array.from(cart.values()).every(
+      (i) =>
+        Number.isSafeInteger(i.quantity) &&
+        i.quantity > 0 &&
+        i.quantity <= available(i),
     )
-  ) {
-    input("#customerName").value = "";
-    input("#qty").value = "1";
-    preview();
+  );
+}
+function updateCart() {
+  const valid = cartValid();
+  closeCart.disabled = !valid;
+  finish.disabled = submitting || !valid || !paymentMethod.value;
+  $("#cartTotal").textContent = !cart.size
+    ? "Comanda vazia"
+    : valid
+      ? "Total · " + money(cartTotal())
+      : "Confira as quantidades, os preços e o estoque.";
+  preview();
+}
+function renderCart() {
+  const list = $("#cart");
+  list.replaceChildren();
+  for (const item of cart.values()) {
+    const row = document.createElement("div");
+    row.className = "cartLine";
+    const title = document.createElement("span");
+    title.textContent = item.product + " · " + money(item.price) + " un.";
+    const qty = document.createElement("input");
+    qty.type = "number";
+    qty.min = "1";
+    qty.max = String(available(item));
+    qty.required = true;
+    qty.value = String(item.quantity);
+    qty.setAttribute("aria-label", "Quantidade de " + item.product);
+    const subtotal = document.createElement("b");
+    function refreshLine() {
+      subtotal.textContent = qty.validity.valid
+        ? money(item.price * item.quantity)
+        : "Revise";
+    }
+    qty.oninput = () => {
+      item.quantity = qty.valueAsNumber;
+      refreshLine();
+      updateCart();
+    };
+    refreshLine();
+    const remove = document.createElement("button");
+    remove.textContent = "Remover";
+    remove.setAttribute("aria-label", "Remover " + item.product);
+    remove.onclick = () => {
+      cart.delete(item.product);
+      if (!cart.size && !editingSale) resetCustomerAndPayment();
+      renderCart();
+    };
+    row.append(title, qty, subtotal, remove);
+    list.append(row);
   }
+  updateCart();
+}
+$("#sell").onsubmit = (e) => {
+  e.preventDefault();
+  const p = catalogByName.get(choice.value);
+  if (!p || !input("#qty").validity.valid) return;
+  const old = cart.get(p.name);
+  if (old && !Number.isSafeInteger(old.quantity)) return;
+  if (!cart.size)
+    orderId = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+      n.toString(16).padStart(2, "0"),
+    ).join("");
+  cart.set(p.name, {
+    product: p.name,
+    price: p.price,
+    quantity: (old?.quantity ?? 0) + input("#qty").valueAsNumber,
+  });
+  input("#qty").value = "1";
+  renderCart();
+};
+closeCart.onclick = () => {
+  if (!cartValid()) return;
+  $("#reviewLines").replaceChildren();
+  for (const i of cart.values()) {
+    line(
+      "#reviewLines",
+      i.product + " · " + i.quantity + " × " + money(i.price),
+      money(i.price * i.quantity),
+    );
+  }
+  $("#reviewTotal").textContent = money(cartTotal());
+  $("#reviewTitle").textContent = editingSale
+    ? "Alterar venda"
+    : "Confirmar venda";
+  finish.textContent = editingSale ? "Salvar alterações" : "Confirmar venda";
+  review.showModal();
+};
+$("#backCart").onclick = () => review.close();
+review.oncancel = (e) => {
+  if (submitting) e.preventDefault();
+};
+finish.onclick = async () => {
+  if (
+    submitting ||
+    !cartValid() ||
+    !review.open ||
+    !paymentMethod.reportValidity()
+  )
+    return;
+  submitting = true;
+  const back = $<HTMLButtonElement>("#backCart");
+  paymentMethod.disabled =
+    customerName.disabled =
+    finish.disabled =
+    back.disabled =
+      true;
+  // Conserva o identificador se a resposta falhar, evitando uma segunda cobrança no retry.
+  const success = await send(
+    editingSale ? "editSale" : "checkout",
+    {
+      id: editingSale?.id,
+      revision: editingSale?.saleRevision ?? 0,
+      items: Array.from(cart.values()),
+      orderId,
+      customer: customerName.value.trim(),
+      paymentMethod: paymentMethod.value,
+    },
+    editingSale ? "Venda alterada." : "Venda registrada.",
+  );
+  submitting = false;
+  paymentMethod.disabled = customerName.disabled = back.disabled = false;
+  if (success) {
+    if (editingSale) endSaleEdit();
+    else {
+      cart.clear();
+      resetCustomerAndPayment();
+    }
+    input("#qty").value = "1";
+  } else await refresh();
+  review.close();
+  renderCart();
 };
 $("#stock").onclick = () => navigate("stock");
 $("#sales").onclick = () => navigate("sales");
 // O painel resume todas as entradas e saídas. O filtro se aplica apenas à tabela.
 function renderFinance() {
-  const items = state.entries;
+  const {
+    entries: items,
+    income,
+    expenses,
+    settled,
+    balance,
+  } = financeSummary(state);
   $("#heading").textContent = dashboard
     ? "Painel administrativo"
     : "Fluxo de caixa";
@@ -274,11 +580,9 @@ function renderFinance() {
     ? "Últimas movimentações"
     : "Movimentações";
   const total = (list: Entry[]) => list.reduce((sum, i) => sum + i.value, 0);
-  const income = total(items.filter((i) => i.value > 0));
-  const expenses = income - total(items);
   $("#cards").replaceChildren();
   for (const [label, value] of [
-    ["Saldo total", income - expenses],
+    ["Saldo total", balance],
     ["↗ Entradas", income],
     ["↘ Saídas", expenses],
   ] as const) {
@@ -287,6 +591,11 @@ function renderFinance() {
     const amount = document.createElement("strong");
     amount.textContent = money(value);
     card.append(amount);
+    if (label === "Saldo total" && settled) {
+      const note = document.createElement("small");
+      note.textContent = "Inclui " + money(settled) + " em baixas de despesas";
+      card.append(note);
+    }
     $("#cards").append(card);
   }
   $("#bars").replaceChildren();
@@ -308,14 +617,14 @@ function renderFinance() {
   $("#report").hidden = dashboard;
   const rows = dashboard
     ? reportEntries(items, "", "", 0).slice(0, 4)
-    : filteredEntries();
+    : filteredEntries(items);
   if (!dashboard) {
     const invalid = invalidDates();
     $("#reportInfo").textContent = invalid
       ? "Confira as datas. A data inicial deve ser anterior ou igual à final."
       : rows.length +
         (rows.length === 1 ? " lançamento" : " lançamentos") +
-        " · Total filtrado: " +
+        " · Entradas menos saídas: " +
         money(total(rows));
     $<HTMLButtonElement>("#exportCsv").disabled = invalid || !rows.length;
   }
@@ -448,11 +757,11 @@ function invalidDates() {
     Boolean(fromDate.value && toDate.value && fromDate.value > toDate.value)
   );
 }
-function filteredEntries() {
+function filteredEntries(entries = financeSummary(state).entries) {
   return invalidDates()
     ? []
     : reportEntries(
-        state.entries,
+        entries,
         fromDate.value,
         toDate.value,
         Number($<HTMLSelectElement>("#filter").value),

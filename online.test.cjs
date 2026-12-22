@@ -155,6 +155,54 @@ async function test() {
   assert.equal((await api("state", {}, "c")).state.entries.length, 1);
   await api("remove", { email: "v@teste.com" }, "b");
   assert.equal((await api("state", {}, "c")).status, 401);
+  await db.exec(require("fs").readFileSync("checkout.sql", "utf8"));
+  const checkout = async (order, sid = "b") =>
+    (
+      await db.query("select public.shalom_checkout($1,$2,'ip') as data", [
+        JSON.stringify(order),
+        sid,
+      ])
+    ).rows[0].data;
+  const order = {
+    paymentMethod: "Pix",
+    customer: "  João da Silva  ",
+    orderId: "2".repeat(32),
+    items: [
+      { product: "Suco", quantity: 2, price: 500 },
+      { product: "Pão", quantity: 2, price: 250 },
+    ],
+  };
+  for (const i of order.items)
+    await api("receive", { name: i.product, quantity: 4, price: i.price }, "b");
+  const priorOrder = await expenses("state");
+  for (const paymentMethod of [undefined, "", "Outro"])
+    await assert.rejects(checkout({ ...order, paymentMethod }));
+  assert.equal((await checkout(order, "invalid")).status, 401);
+  await assert.rejects(
+    checkout({
+      ...order,
+      items: [order.items[0], { ...order.items[1], quantity: 5 }],
+    }),
+  );
+  await assert.rejects(
+    checkout({ ...order, items: [order.items[0], order.items[0]] }),
+  );
+  assert.deepEqual(await expenses("state"), priorOrder);
+  const completed = await checkout(order);
+  assert.equal(completed.state.entries[0].value, 1500);
+  assert.deepEqual(completed.state.entries[0].sale.items, order.items);
+  assert.equal(completed.state.entries[0].sale.customer, "João da Silva");
+  assert.equal(completed.state.entries[0].sale.paymentMethod, "Pix");
+  assert.equal(
+    completed.state.products.find((p) => p.name === "Suco").stock,
+    2,
+  );
+  await assert.rejects(checkout(order));
+  assert.equal(
+    (await expenses("state")).state.entries.length,
+    priorOrder.state.entries.length + 1,
+  );
+  console.log("OK comanda PostgreSQL, reversão e duplicidade");
   const worker = require("./build/worker.js").default;
   const email = "admin@exemplo.com";
   // Simula o transporte HTTP sem usar credenciais ou enviar mensagens.
@@ -165,6 +213,10 @@ async function test() {
       assert.deepEqual(b.to, ["maceio@comshalom.org"]);
       delivered.push(b.text.match(/[a-f0-9]{64}/)[0]);
       return Response.json({});
+    }
+    if (String(url).endsWith("/rpc/shalom_checkout")) {
+      assert.equal(b.action, undefined);
+      return Response.json(await checkout(b.body, b.session_key));
     }
     assert.ok(String(url).endsWith("/rpc/shalom_expenses"));
     return Response.json(await expenses(b.action, b.body, b.session_key));
@@ -184,6 +236,106 @@ async function test() {
     assert.equal(response.status, 200);
     return response.json();
   }
+  const session = "a".repeat(64);
+  await api("login", { email: "adminvendas@exemplo.com", password }, session);
+  const response = await worker.fetch(
+    new Request("https://test.local/api/checkout", {
+      method: "POST",
+      headers: {
+        origin: "https://test.local",
+        "content-type": "application/json",
+        cookie: "__Host-caixa=" + session,
+      },
+      body: JSON.stringify({ ...order, orderId: "3".repeat(32) }),
+    }),
+    { SUPABASE_KEY: "mock", SUPABASE_URL: "https://test.local" },
+  );
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).state.entries[0].value, 1500);
+  await api("create", { email: "sales@teste.com", password }, "b");
+  await api("login", { email: "sales@teste.com", password }, "sales");
+  const target = completed.state.entries[0];
+  const correction = {
+    ...order,
+    id: target.id,
+    revision: 0,
+    operation: "editSale",
+    items: [{ ...order.items[1], quantity: 1 }],
+    customer: "Ana",
+    paymentMethod: "Vale",
+  };
+  for (const operation of ["editSale", "deleteSale"])
+    assert.equal(
+      (await checkout({ ...correction, operation }, "sales")).status,
+      403,
+    );
+  const beforeEdit = await expenses("state");
+  await assert.rejects(
+    checkout({ ...correction, items: [{ ...order.items[1], quantity: 5 }] }),
+  );
+  assert.deepEqual(await expenses("state"), beforeEdit);
+  const originalProduct = beforeEdit.state.products.find(
+    (p) => p.name === "Pão",
+  );
+  const stockEdit = {
+    operation: "editStock",
+    originalProduct,
+    product: { ...originalProduct, price: 320 },
+  };
+  for (const operation of ["editStock", "deleteStock"])
+    assert.equal(
+      (await checkout({ ...stockEdit, operation }, "sales")).status,
+      403,
+    );
+  await assert.rejects(
+    checkout({ ...stockEdit, product: { ...stockEdit.product, name: "Novo" } }),
+  );
+  await checkout(stockEdit, "a");
+  await assert.rejects(checkout(stockEdit, "b"));
+  const revised = await checkout(correction, "b");
+  const changedSale = revised.state.entries.find((e) => e.id === target.id);
+  assert.equal(changedSale.value, 250);
+  assert.equal(changedSale.sale.customer, "Ana");
+  assert.equal(changedSale.seller, target.seller);
+  assert.equal(changedSale.date, target.date);
+  await assert.rejects(
+    checkout({ ...correction, operation: "deleteSale" }, "a"),
+  );
+  const deleted = await checkout(
+    { id: target.id, revision: 1, operation: "deleteSale" },
+    "a",
+  );
+  assert.ok(!deleted.state.entries.some((e) => e.id === target.id));
+  assert.equal(deleted.state.products.find((p) => p.name === "Suco").stock, 2);
+  assert.equal(deleted.state.products.find((p) => p.name === "Pão").stock, 2);
+  assert.equal(deleted.state.products.find((p) => p.name === "Pão").price, 320);
+  const temp = await api(
+    "receive",
+    { name: "Teste edição", quantity: 2, price: 100 },
+    "b",
+  );
+  const renamed = { name: "Teste novo", price: 200, stock: 0 };
+  const changed = await checkout(
+    {
+      operation: "editStock",
+      originalProduct: temp.state.products.find(
+        (p) => p.name === "Teste edição",
+      ),
+      product: renamed,
+    },
+    "b",
+  );
+  assert.deepEqual(
+    changed.state.products.find((p) => p.name === renamed.name),
+    renamed,
+  );
+  const removedStock = await checkout(
+    { operation: "deleteStock", originalProduct: renamed },
+    "a",
+  );
+  assert.deepEqual(removedStock.state.entries, deleted.state.entries);
+  assert.ok(!removedStock.state.products.some((p) => p.name === renamed.name));
+  console.log("OK Worker e PostgreSQL: permissões, edição, exclusão e estoque");
   await web("recover", { email: "outro@example.org" });
   assert.equal(delivered.length, 0);
   await web("recover", { email, to: "outro@example.org" });

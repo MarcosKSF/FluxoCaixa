@@ -33,8 +33,7 @@ type Account = {
 };
 function user(email: string) {
   return db.prepare("SELECT * FROM users WHERE email=?").get(email) as
-    | Account
-    | undefined;
+    Account | undefined;
 }
 function hash(
   password: string,
@@ -102,6 +101,12 @@ function ledger() {
   };
 }
 type Payload = {
+  originalProduct?: Product;
+  product?: Product;
+  items: OrderItem[];
+  orderId: string;
+  paymentMethod: PaymentMethod;
+  customer?: string;
   email: string;
   password: string;
   name: string;
@@ -197,18 +202,115 @@ function change(action: string, b: Payload, account: Account) {
         ...state,
         entries: [{ ...payment, billId: bill.id }, ...state.entries],
       };
-    } else if (action === "sell") {
-      next = sell(
-        state,
-        textField(b.name, 60),
-        b.quantity,
-        localDay(),
-        b.customerName,
-      );
+    } else if (action === "editSale" || action === "deleteSale") {
+      if (!isGeneral && account.role !== "adminvendas")
+        fail("Acesso negado.", 403);
+      const original = state.entries.find((e) => e.id === b.id && e.sale);
+      if (!b.id || !original || (original.saleRevision ?? 0) !== b.revision)
+        fail("Venda alterada ou excluída. Confira o histórico.");
+      next = reverseSale(state, original);
+      if (action === "editSale") {
+        const ticket =
+          original.sale && "orderId" in original.sale
+            ? original.sale.orderId
+            : cryptoApi.randomUUID().replaceAll("-", "");
+        const corrected = checkout(
+          next,
+          b.items,
+          original.date,
+          ticket,
+          b.paymentMethod,
+          b.customer,
+          original,
+        );
+        // A correção mantém a data, o vendedor, o identificador e a ordem no histórico.
+        next = {
+          ...corrected,
+          entries: state.entries.map((e) =>
+            e === original
+              ? {
+                  ...original,
+                  ...corrected.entries[0],
+                  saleRevision: b.revision + 1,
+                }
+              : e,
+          ),
+        };
+      }
+    } else if (action === "sell" || action === "checkout") {
+      next =
+        action === "checkout"
+          ? checkout(
+              state,
+              b.items,
+              localDay(),
+              b.orderId,
+              b.paymentMethod,
+              b.customer,
+            )
+          : sell(
+              state,
+              textField(b.name, 60),
+              b.quantity,
+              localDay(),
+              b.customerName,
+            );
       next.entries[0].seller = account.email;
       // Um e-mail reutilizado após a revogação não herda as vendas da conta anterior.
       next.entries[0].sellerId = account.account_id;
       next.entries[0].id = cryptoApi.randomUUID();
+    } else if (action === "editStock" || action === "deleteStock") {
+      if (!isGeneral && account.role !== "adminvendas")
+        fail("Acesso negado.", 403);
+      const old = b.originalProduct;
+      const currentProduct = state.products.find((p) => p.name === old?.name);
+      // Evita sobrescrever uma venda ou reposição enquanto o formulário estava aberto.
+      if (
+        !old ||
+        !currentProduct ||
+        currentProduct.stock !== old.stock ||
+        currentProduct.price !== old.price
+      )
+        fail("Estoque alterado. Reabra o produto para conferir.");
+      if (action === "deleteStock") {
+        next = {
+          ...state,
+          products: state.products.filter((p) => p !== currentProduct),
+        };
+      } else {
+        const draft = b.product;
+        if (
+          !draft ||
+          !Number.isSafeInteger(draft.price) ||
+          draft.price <= 0 ||
+          !Number.isSafeInteger(draft.stock) ||
+          draft.stock < 0 ||
+          draft.stock > 1000000000
+        )
+          fail("Confira o preço e a quantidade.");
+        const name = textField(draft.name, 60);
+        if (
+          state.products.some(
+            (p) =>
+              p !== currentProduct &&
+              p.name.toLowerCase() === name.toLowerCase(),
+          )
+        )
+          fail("Produto já cadastrado.");
+        if (
+          name !== old.name &&
+          state.entries.some((e) =>
+            saleItems(e).some((i) => i.product === old.name),
+          )
+        )
+          fail("O nome identifica vendas anteriores.");
+        Object.assign(currentProduct, {
+          name,
+          price: draft.price,
+          stock: draft.stock,
+        });
+        next = state;
+      }
     } else if (action === "receive" && account.role !== "vendedor") {
       next = receive(state, textField(b.name, 60), b.price, b.quantity);
     } else if (action === "entry" && isGeneral) {

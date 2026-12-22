@@ -156,15 +156,15 @@ check(
   "Saldos independentes entre despesas",
 );
 const rentReport = reportEntries(
-  viewTest.entries,
+  financeSummary(viewTest).entries,
   "2026-01-01",
   "2026-01-31",
   -1,
 );
 check(
   cashCsv(rentReport).includes("01/01/2026;Saída;") &&
-    cashCsv(rentReport).includes(";Despesa;-700,00"),
-  "CSV usa o saldo na data original, mesmo com baixa em outro mês",
+    cashCsv(rentReport).includes(";Despesa;-1000,00"),
+  "CSV preserva a saída original mesmo com baixa em outro mês",
 );
 check(
   reportEntries(viewTest.entries, "", "", 1).length === 0,
@@ -173,7 +173,7 @@ check(
 check(
   cashView({ ...ledgerTest, entries: [{ ...partial, value: -100000 }] }).entries
     .length === 0,
-  "Quitação retira a saída do caixa",
+  "A API omite o saldo pendente após quitação",
 );
 check(
   cashView(initial).bills?.length === 0,
@@ -223,4 +223,163 @@ check(
     "'=Teste",
   ),
   "Nome seguro no CSV",
+);
+
+const cartTest = [
+  { product: "Café", quantity: 2, price: 1299 },
+  { product: "Chá", quantity: 1, price: 500 },
+];
+const ticketTest = "a".repeat(32);
+const closedTest = checkout(stocked, cartTest, "2026-01-02", ticketTest, "Pix");
+check(
+  closedTest.entries[0].value === 3098 &&
+    closedTest.entries.length === stocked.entries.length + 1,
+  "Comanda com uma única receita",
+);
+check(
+  cashCsv([closedTest.entries[0]]).includes("2 × Café · 1 × Chá"),
+  "Itens da comanda no CSV",
+);
+rejects(() => checkout(stocked, [], "", ticketTest, "Pix"), "Comanda vazia");
+rejects(
+  () => checkout(stocked, [cartTest[0], cartTest[0]], "", ticketTest, "Pix"),
+  "Linhas repetidas na API",
+);
+rejects(
+  () =>
+    checkout(stocked, [{ ...cartTest[0], price: 1 }], "", ticketTest, "Pix"),
+  "Preço divergente na comanda",
+);
+rejects(
+  () =>
+    checkout(
+      stocked,
+      [{ ...cartTest[0], quantity: 1.5 }],
+      "",
+      ticketTest,
+      "Pix",
+    ),
+  "Quantidade fracionada na comanda",
+);
+rejects(
+  () => checkout(closedTest, cartTest, "", ticketTest, "Pix"),
+  "Reenvio da mesma comanda",
+);
+check(
+  stocked.products[0].stock === 3 && stocked.products[1].stock === 1,
+  "Comanda não altera estado original",
+);
+
+const anonymousSale = checkout(
+  stocked,
+  cartTest,
+  "2026-01-02",
+  ticketTest,
+  "Pix",
+  "   ",
+).entries[0].sale;
+check(
+  !!anonymousSale && !("customer" in anonymousSale),
+  "Nome opcional sem espaços em branco",
+);
+rejects(
+  () =>
+    checkout(
+      stocked,
+      cartTest,
+      "2026-01-02",
+      ticketTest,
+      "Pix",
+      "A".repeat(81),
+    ),
+  "Limite do nome do cliente",
+);
+
+for (const method of paymentMethods) {
+  const sale = checkout(stocked, cartTest, "2026-01-02", ticketTest, method)
+    .entries[0].sale;
+  check(
+    !!sale && "paymentMethod" in sale && sale.paymentMethod === method,
+    "Pagamento por " + method,
+  );
+}
+for (const paid of [0, 30000, 100000, 25000, 0]) {
+  const summary = financeSummary(
+    cashView({
+      ...ledgerTest,
+      entries: [
+        { ...initial.entries[0], value: 200000 },
+        { ...initial.entries[0], value: -5000 },
+        ...(paid ? [{ ...partial, value: -paid }] : []),
+      ],
+    }),
+  );
+  check(
+    summary.income === 200000 &&
+      summary.expenses === 105000 &&
+      summary.balance === 95000 + paid &&
+      summary.settled === paid &&
+      summary.entries.length === 3 &&
+      summary.entries.filter((e) => e.billId === rent.id)[0].value === -100000,
+    "Baixa de " + paid + " centavos altera somente o saldo total",
+  );
+}
+
+// O polling devolve novas instâncias de objetos mesmo quando a venda não mudou.
+const oldOrder = { ...closedTest.entries[0], id: "order-1" };
+const refreshed: Ledger = JSON.parse(
+  JSON.stringify({ ...closedTest, entries: [oldOrder] }),
+);
+const editable = saleCatalog(refreshed, oldOrder);
+check(
+  editable?.[0].stock === stocked.products[0].stock &&
+    refreshed.products[0].stock === 1,
+  "Atualização automática mantém a edição sem alterar o estoque real",
+);
+check(
+  saleCatalog({ ...refreshed, entries: [] }, oldOrder) === null,
+  "Edição bloqueada após exclusão em outra sessão",
+);
+check(
+  saleCatalog(
+    { ...refreshed, entries: [{ ...oldOrder, saleRevision: 1 }] },
+    oldOrder,
+  ) === null,
+  "Edição bloqueada após correção em outra sessão",
+);
+const priced = {
+  ...refreshed,
+  products: refreshed.products.map((p) => ({ ...p, price: 2000 })),
+};
+check(
+  saleCatalog(priced, oldOrder)?.[0].price === 1299 &&
+    saleCatalog(priced)?.[0].price === 2000,
+  "Preço histórico só se aplica à edição da venda",
+);
+const namedOrder = checkout(
+  stocked,
+  cartTest,
+  "2026-01-02",
+  ticketTest,
+  "Vale",
+  " Ana Júlia ",
+).entries[0];
+check(
+  entryDescription(namedOrder) === "Ana Júlia · 2 × Café · 1 × Chá",
+  "Cliente e produtos da comanda no caixa",
+);
+check(
+  cashCsv([namedOrder]).includes('"Ana Júlia · 2 × Café · 1 × Chá"'),
+  "Nome da comanda no CSV",
+);
+check(
+  cashCsv(
+    checkout(stocked, cartTest, "2026-01-02", ticketTest, "Pix", "=Teste")
+      .entries,
+  ).includes("'=Teste"),
+  "Nome da comanda tratado como texto no CSV",
+);
+check(
+  entryDescription(oldOrder) === oldOrder.description,
+  "Comanda anônima mantém apenas os produtos",
 );

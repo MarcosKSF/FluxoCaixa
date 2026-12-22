@@ -8,6 +8,7 @@ O administrador usa admin@exemplo.com. No PowerShell do usuário Windows que fez
 
 1. Rode npm.cmd test e node assets.cjs na raiz do projeto. Confira o conteúdo de build/online.
 2. Para mudanças de banco, revise online.sql antes de aplicar no projeto Supabase nmeyshmjroavgcgpkcwt. A função shalom_api usa as tabelas privadas do esquema shalom. A criação inicial do administrador é separada.
+   Para uma instalação nova, execute `online.sql`, depois `expenses.sql` uma única vez e, por último, `checkout.sql`. Se Despesas já estiver instalada, aplique apenas `checkout.sql` antes de publicar o Worker desta versão. A função `shalom_checkout` valida as permissões e mantém vendas e estoque na mesma transação.
 3. Com a conta da Cloudflare conectada, use npx.cmd wrangler@4 deploy. O Worker usa os segredos SUPABASE_URL e SUPABASE_KEY já configurados. Não coloque chaves no HTML, no Git ou em build/online.
 4. Confira o login, a atualização do estoque e a saída. Os commits do GitHub não publicam automaticamente.
 

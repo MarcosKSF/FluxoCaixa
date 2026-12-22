@@ -411,23 +411,94 @@ h1 {
   margin-top: 10px;
 }
 
-#sell {
-  display: grid;
-  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 120px auto auto;
-}
 #sell strong {
   overflow-wrap: anywhere;
 }
-@media (max-width: 1000px) {
-  #sell {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-  #confirmSale {
-    grid-column: 1/-1;
-  }
+.cartLine,
+#reviewLines > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 0;
+  border-top: 1px solid #dfe8ed;
 }
-@media (max-width: 560px) {
-  #sell {
-    grid-template-columns: minmax(0, 1fr);
-  }
+.cartLine span,
+#reviewLines > div {
+  overflow-wrap: anywhere;
+}
+.cartLine span {
+  flex: 1 1 140px;
+}
+.cartLine input {
+  width: 92px;
+  margin: 0;
+}
+.cartLine input:invalid {
+  border-color: #bc4141;
+}
+.cartLine button,
+#backCart {
+  background: #f0f5fc;
+  color: var(--blue);
+}
+.cartLine button {
+  color: #aa3535;
+}
+.cartFooter {
+  border-top: 1px solid #cedbd9;
+  padding: 18px 0 8px;
+}
+#review {
+  width: min(500px, 94vw);
+  max-height: 88vh;
+}
+#reviewLines {
+  max-height: 45vh;
+  overflow: auto;
+}
+#reviewLines > div {
+  justify-content: space-between;
+}
+#reviewLines b {
+  margin-left: auto;
+  white-space: nowrap;
+}
+#reviewTotal {
+  color: #08755a;
+  font-size: 1.3rem;
+}
+#review .cartFooter {
+  margin-bottom: 16px;
+}
+
+#history button,
+#cancelSaleEdit {
+  padding: 8px 12px;
+  background: #f0f5fc;
+  color: var(--blue);
+}
+#history .deleteSale {
+  color: #ad3030;
+  background: #fff1f1;
+}
+#history .row b {
+  margin-left: auto;
+}
+
+#products button,
+#cancelStock {
+  padding: 8px 12px;
+  background: #f0f5fc;
+  color: var(--blue);
+}
+#products .deleteStock {
+  color: #ad3030;
+  background: #fff1f1;
+}
+#products .row b {
+  margin-left: auto;
+}
+#stockName:read-only {
+  background: #f0f5fc;
 }

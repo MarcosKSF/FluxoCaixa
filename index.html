@@ -122,8 +122,8 @@
             <button id="newBill">＋ Nova despesa</button>
           </div>
           <p>
-            O cadastro gera uma saída pelo valor total. Cada baixa reduz essa
-            mesma saída, sem gerar entrada.
+            O cadastro registra a saída integral. Cada baixa reduz o valor
+            pendente e aumenta o saldo total, sem alterar entradas ou saídas.
           </p>
           <article id="billSummary" class="row"></article>
           <div id="billList"></div>
@@ -163,19 +163,11 @@
         <section id="selling" hidden>
           <h2>Vendas</h2>
           <article>
-            <h3>Nova venda</h3>
+            <div class="row">
+              <h3 id="cartTitle">Nova comanda</h3>
+              <button id="cancelSaleEdit" hidden>Cancelar alteração</button>
+            </div>
             <form id="sell" class="trade">
-              <label
-                >Nome do cliente<input
-                  id="customerName"
-                  name="customerName"
-                  autocomplete="off"
-                  placeholder="Nome ou apelido"
-                  required
-                  maxlength="80"
-                  pattern=".*\S.*"
-                  title="Informe o nome do cliente"
-              /></label>
               <label>Produto<select id="choice" required></select></label>
               <label
                 >Quantidade<input
@@ -186,9 +178,14 @@
                   required
               /></label>
               <strong id="sum"></strong
-              ><button id="confirmSale">Registrar venda</button>
+              ><button id="confirmSale">Adicionar à comanda</button>
             </form>
             <p id="available"></p>
+            <div id="cart"></div>
+            <div class="row cartFooter">
+              <strong id="cartTotal" aria-live="polite"></strong>
+              <button id="closeCart" disabled>Fechar comanda</button>
+            </div>
           </article>
           <article>
             <h3>Histórico de vendas</h3>
@@ -345,6 +342,71 @@
           ><button>Salvar despesa</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="stockEditor" aria-labelledby="stockTitle">
+      <form id="stockForm">
+        <h3 id="stockTitle">Editar produto</h3>
+        <label
+          >Produto<input
+            id="stockName"
+            required
+            maxlength="60"
+            pattern=".*\S.*"
+        /></label>
+        <small id="stockHint" hidden
+          >O nome identifica vendas anteriores e está protegido.</small
+        >
+        <label
+          >Preço de venda (R$)<input
+            id="stockPrice"
+            type="number"
+            min="0.01"
+            step="0.01"
+            required
+        /></label>
+        <label
+          >Quantidade final em estoque<input
+            id="stockCount"
+            type="number"
+            min="0"
+            max="1000000000"
+            step="1"
+            required
+        /></label>
+        <div class="row">
+          <button type="button" id="cancelStock">Cancelar</button
+          ><button>Salvar alterações</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="review" aria-labelledby="reviewTitle">
+      <h3 id="reviewTitle">Confirmar venda</h3>
+      <label
+        >Nome do cliente (opcional)
+        <input
+          id="customerName"
+          type="text"
+          maxlength="80"
+          autocomplete="off"
+          placeholder="Ex.: Maria Silva"
+        />
+      </label>
+      <label
+        >Forma de pagamento
+        <select id="paymentMethod" required>
+          <option value="" disabled selected>
+            Selecione a forma de pagamento
+          </option>
+        </select>
+      </label>
+      <div id="reviewLines"></div>
+      <div class="row cartFooter">
+        <strong>Total da comanda</strong><strong id="reviewTotal"></strong>
+      </div>
+      <div class="row">
+        <button id="backCart" autofocus>Voltar e editar</button
+        ><button id="finishCart">Confirmar venda</button>
+      </div>
     </dialog>
     <script src="app.js"></script>
   </body>
