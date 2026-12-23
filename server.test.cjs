@@ -31,6 +31,54 @@ async function test() {
     await admin("password", { password: invalid }, 400);
   await admin("password", { password });
   await manager("login", { email: "adminvendas@exemplo.com", password });
+  // Mesmo login geral, mas equipe, estoque e revisão independentes.
+  const names = { first: "Festa São João", second: "Encontro de Natal" };
+  await client()("renameProfiles", names, 401);
+  await manager("renameProfiles", names, 403);
+  await admin("renameProfiles", { first: "A".repeat(41), second: "B" }, 400);
+  await admin("renameProfiles", { first: " ", second: "Teste" }, 400);
+  await admin("renameProfiles", { first: "A", second: "a" }, 400);
+  await admin("evento2/renameProfiles", names);
+  assert.deepEqual(await client()("profiles"), { ...names, status: 200 });
+  const firstProfile = await admin("state");
+  await manager("evento2/state", {}, 401);
+  await admin("evento2/password", {
+    email: "equipe2@teste.com",
+    password: "9321",
+  });
+  const other = client();
+  await other("evento2/login", {
+    email: "equipe2@teste.com",
+    password: "9321",
+  });
+  await other("state", {}, 401);
+  const seller2 = client();
+  const credentials = { email: "vendedor2@teste.com", password: "4821" };
+  await other("evento2/create", credentials);
+  await seller2("login", credentials, 401);
+  await seller2("evento2/login", credentials);
+  await seller2("state", {}, 401);
+  await seller2("evento2/create", credentials, 403);
+  await seller2("evento2/renameProfiles", names, 403);
+  assert.deepEqual(await client()("evento2/profiles"), {
+    ...names,
+    status: 200,
+  });
+  await admin("evento2/password", credentials, 400);
+  await admin("evento2/password", {
+    email: "novo2@teste.com",
+    password: "5821",
+  });
+  await other("evento2/state", {}, 401);
+  await other("evento2/login", { email: "novo2@teste.com", password: "5821" });
+  assert.equal(
+    (await other("evento2/state")).vendors[0].email,
+    credentials.email,
+  );
+  assert.equal((await seller2("evento2/state")).role, "vendedor");
+  await other("evento2/receive", { name: "Teste 2", price: 500, quantity: 3 });
+  assert.equal((await admin("evento2/state")).state.products[0].stock, 3);
+  assert.deepEqual(await admin("state"), firstProfile);
   await manager("entry", {}, 403);
   await manager("password", { password }, 403);
   for (let i = 1; i <= 5; i++)

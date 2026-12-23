@@ -4,24 +4,43 @@ const cryptoApi = require("node:crypto") as typeof import("node:crypto");
 const fs = require("node:fs") as typeof import("node:fs");
 const pathApi = require("node:path") as typeof import("node:path");
 const root = pathApi.resolve(__dirname, "..");
-const db = new DatabaseSync(
-  process.env.CAIXA_DB || pathApi.join(root, "caixa.sqlite"),
-);
-db.exec(`CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,role TEXT,hash TEXT);
+// Cada perfil possui seu próprio arquivo. Testes em memória não tocam os arquivos locais.
+const localFile = process.env.CAIXA_DB || pathApi.join(root, "caixa.sqlite");
+type LocalDb = InstanceType<typeof DatabaseSync>;
+function openLedger(file: string) {
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE IF NOT EXISTS users(email TEXT PRIMARY KEY,role TEXT,hash TEXT);
 CREATE TABLE IF NOT EXISTS ledger(id INTEGER PRIMARY KEY, data TEXT, revision INTEGER);
 INSERT OR IGNORE INTO ledger VALUES(1,'{"products":[],"entries":[]}',0);`);
-// A versão inicial usava o salt como identificador. Copiá-lo uma vez mantém
-// os vínculos existentes sem alterar vendas antigas quando a senha mudar.
-if (
-  !db
-    .prepare("SELECT 1 FROM pragma_table_info('users') WHERE name='account_id'")
-    .get()
-) {
-  db.exec(`BEGIN IMMEDIATE;
+  // A versão inicial usava o salt como identificador. Copiá-lo uma vez mantém
+  // os vínculos existentes sem alterar vendas antigas quando a senha mudar.
+  if (
+    !db
+      .prepare(
+        "SELECT 1 FROM pragma_table_info('users') WHERE name='account_id'",
+      )
+      .get()
+  ) {
+    db.exec(`BEGIN IMMEDIATE;
  ALTER TABLE users ADD COLUMN account_id TEXT;
  UPDATE users SET account_id=substr(hash,1,instr(hash,':')-1);
  CREATE UNIQUE INDEX users_account_id ON users(account_id);
  COMMIT;`);
+  }
+  return db;
+}
+const primary = openLedger(localFile);
+const secondary = openLedger(
+  localFile === ":memory:" ? localFile : localFile + ".perfil2.sqlite",
+);
+// Os nomes são compartilhados. Os identificadores e os livros permanecem fixos.
+primary.exec(
+  "CREATE TABLE IF NOT EXISTS profile_names(id INTEGER PRIMARY KEY, first TEXT, second TEXT); INSERT OR IGNORE INTO profile_names VALUES(1,'Perfil 1','Perfil 2')",
+);
+function profileNames() {
+  return primary
+    .prepare("SELECT first,second FROM profile_names WHERE id=1")
+    .get();
 }
 const general = "admin@exemplo.com",
   manager = "adminvendas@exemplo.com";
@@ -31,7 +50,8 @@ type Account = {
   role: "geral" | "adminvendas" | "vendedor";
   hash: string;
 };
-function user(email: string) {
+function user(email: string, profile: LocalDb = primary) {
+  const db = email === general ? primary : profile;
   return db.prepare("SELECT * FROM users WHERE email=?").get(email) as
     Account | undefined;
 }
@@ -46,9 +66,9 @@ if (!user(general)) {
     process.env.CAIXA_INITIAL_PASSWORD ||
     cryptoApi.randomBytes(15).toString("base64url");
   if (password.length < 10) throw Error("Senha inicial curta.");
-  db.prepare(
-    "INSERT INTO users(email,role,hash,account_id) VALUES(?,?,?,?)",
-  ).run(general, "geral", hash(password), cryptoApi.randomUUID());
+  primary
+    .prepare("INSERT INTO users(email,role,hash,account_id) VALUES(?,?,?,?)")
+    .run(general, "geral", hash(password), cryptoApi.randomUUID());
   if (!process.env.CAIXA_INITIAL_PASSWORD)
     console.log(
       "Guarde sua senha de administrador geral agora. Ela aparece apenas nesta primeira execução.",
@@ -56,11 +76,15 @@ if (!user(general)) {
       password,
     );
 }
-const sessions = new Map<string, { email: string; expires: number }>();
+const sessions = new Map<
+  string,
+  { email: string; expires: number; profile: LocalDb }
+>();
 const attempts = new Map<string, { until: number; count: number }>();
-function revoke(email: string) {
+function revoke(email: string, profile: LocalDb = primary) {
   for (const [token, s] of sessions)
-    if (s.email === email) sessions.delete(token);
+    if (s.email === email && (email === general || s.profile === profile))
+      sessions.delete(token);
 }
 function fail(message: string, status = 400): never {
   throw Object.assign(Error(message), { status });
@@ -89,18 +113,26 @@ function manual(data: Entry): Entry {
     id: cryptoApi.randomUUID(),
   };
 }
-function vendors() {
+function managerEmail(db: LocalDb) {
+  const row = db
+    .prepare("SELECT email FROM users WHERE role='adminvendas'")
+    .get();
+  return row ? String(row.email) : null;
+}
+function vendors(db: LocalDb) {
   return db
     .prepare("SELECT email FROM users WHERE role='vendedor' ORDER BY email")
     .all();
 }
-function ledger() {
+function ledger(db: LocalDb) {
   return db.prepare("SELECT * FROM ledger WHERE id=1").get() as {
     data: string;
     revision: number;
   };
 }
 type Payload = {
+  first?: string;
+  second?: string;
   originalProduct?: Product;
   product?: Product;
   items: OrderItem[];
@@ -128,12 +160,12 @@ function localDay() {
 }
 
 // A transação começa antes da leitura para serializar vendas e baixas concorrentes.
-function change(action: string, b: Payload, account: Account) {
+function change(action: string, b: Payload, account: Account, db: LocalDb) {
   const isGeneral = account.role === "geral";
   let next: Ledger | undefined;
   db.exec("BEGIN IMMEDIATE");
   try {
-    const current = ledger();
+    const current = ledger(db);
     const state: Ledger = JSON.parse(current.data);
     const bills = state.bills ?? [];
     function balance(id: string, except?: string) {
@@ -343,27 +375,45 @@ function change(action: string, b: Payload, account: Account) {
         fail("Lançamento indisponível.");
       next = { ...state, entries: state.entries.filter((e) => e.id !== b.id) };
     } else if (action === "remove" && account.role === "adminvendas") {
-      if (user(b.email)?.role !== "vendedor") fail("Vendedor inválido.");
+      if (user(b.email, db)?.role !== "vendedor") fail("Vendedor inválido.");
       db.prepare("DELETE FROM users WHERE email=?").run(b.email);
-      revoke(b.email);
+      revoke(b.email, db);
     } else if (
       (action === "password" && isGeneral) ||
       ((action === "create" || action === "resetVendor") &&
         account.role === "adminvendas")
     ) {
       const email =
-        action === "password" ? manager : textField(b.email, 180).toLowerCase();
+        action === "password" && b.email === undefined
+          ? (managerEmail(db) ?? manager)
+          : textField(b.email, 180).toLowerCase();
       // O PIN é texto para manter os zeros iniciais.
       if (typeof b.password !== "string" || !/^[0-9]{4}$/.test(b.password))
         fail("Use exatamente 4 dígitos.");
-      if (action === "resetVendor" && user(email)?.role !== "vendedor")
+      if (action === "password") {
+        const previous = managerEmail(db);
+        if (
+          !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ||
+          (previous !== email && user(email, db))
+        )
+          fail("Use um e-mail válido e disponível.");
+        // Preserva o identificador usado nas vendas anteriores.
+        if (previous && previous !== email) {
+          db.prepare("UPDATE users SET email=? WHERE role='adminvendas'").run(
+            email,
+          );
+          revoke(previous, db);
+        }
+      }
+      if (action === "resetVendor" && user(email, db)?.role !== "vendedor")
         fail("Vendedor inválido.");
       if (action === "create") {
-        if (vendors().length >= 5) fail("Limite de cinco vendedores atingido.");
+        if (vendors(db).length >= 5)
+          fail("Limite de cinco vendedores atingido.");
         if (
           !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) ||
           email === manager ||
-          user(email)
+          user(email, db)
         )
           fail("E-mail inválido ou já utilizado.");
       }
@@ -377,7 +427,7 @@ function change(action: string, b: Payload, account: Account) {
         hash(b.password),
         cryptoApi.randomUUID(),
       );
-      revoke(email);
+      revoke(email, db);
     } else fail("Acesso negado.", 403);
     db.prepare("UPDATE ledger SET data=?,revision=revision+1 WHERE id=1").run(
       next ? JSON.stringify(next) : current.data,
@@ -434,7 +484,8 @@ const server = http.createServer(async (req, res) => {
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("Content-Type", "application/json");
   try {
-    const file = req.url === "/" ? "index.html" : req.url?.slice(1) || "";
+    const pathname = (req.url || "/").split("?")[0];
+    const file = pathname === "/" ? "index.html" : pathname.slice(1);
     if (req.method === "GET" && Object.hasOwn(assets, file)) {
       res.setHeader("Content-Type", assets[file]);
       res.end(fs.readFileSync(pathApi.join(root, file)));
@@ -451,7 +502,9 @@ const server = http.createServer(async (req, res) => {
       new URL(req.headers.origin).host !== req.headers.host
     )
       fail("Origem inválida.", 403);
-    const action = file.slice(4);
+    const second = file.startsWith("api/evento2/");
+    const db = second ? secondary : primary;
+    const action = file.slice(second ? "api/evento2/".length : "api/".length);
     let raw = "";
     req.setEncoding("utf8");
     for await (const chunk of req) {
@@ -464,6 +517,10 @@ const server = http.createServer(async (req, res) => {
     const token =
       req.headers.cookie?.match(/(?:^|; *)caixa=([a-f0-9]+)/)?.[1] || "";
     const session = sessions.get(token);
+    if (action === "profiles") {
+      res.end(JSON.stringify(profileNames()));
+      return;
+    }
     if (action === "recover") {
       await requestRecovery(textField(b.email, 180).toLowerCase());
       res.end("{}");
@@ -479,7 +536,7 @@ const server = http.createServer(async (req, res) => {
       attempts.set(ip, counter);
       if (counter.count >= 15)
         fail("Aguarde um minuto para tentar novamente.", 429);
-      const account = user(textField(b.email, 180).toLowerCase());
+      const account = user(textField(b.email, 180).toLowerCase(), db);
       if (account?.role === "geral" && typeof b.password === "string") {
         const key = cryptoApi
           .createHash("sha256")
@@ -499,10 +556,9 @@ const server = http.createServer(async (req, res) => {
             fail(
               "Escolha outra senha com pelo menos 12 caracteres e até 72 bytes.",
             );
-          db.prepare("UPDATE users SET hash=? WHERE email=?").run(
-            hash(b.newPassword),
-            general,
-          );
+          primary
+            .prepare("UPDATE users SET hash=? WHERE email=?")
+            .run(hash(b.newPassword), general);
           recovery.clear();
           revoke(general);
           account.hash = user(general)!.hash;
@@ -526,6 +582,7 @@ const server = http.createServer(async (req, res) => {
       const id = cryptoApi.randomBytes(32).toString("hex");
       sessions.delete(token);
       sessions.set(id, {
+        profile: db,
         email: account.email,
         expires: Date.now() + 28800000,
       });
@@ -542,10 +599,26 @@ const server = http.createServer(async (req, res) => {
     } else {
       if (!session || session.expires <= Date.now())
         fail("Entre novamente.", 401);
-      const account = user(session.email);
+      // Uma conta da equipe só pode usar o perfil em que fez login.
+      if (session.email !== general && session.profile !== db)
+        fail("Entre novamente.", 401);
+      const account = user(session.email, db);
       if (!account) fail("Entre novamente.", 401);
-      if (action !== "state") change(action, b, account);
-      const { data, revision } = ledger();
+      if (action === "renameProfiles") {
+        if (account.role !== "geral") fail("Acesso negado.", 403);
+        const names = [b.first, b.second].map((value) =>
+          textField(value, 40).replace(/\s+/g, " "),
+        );
+        if (names[0].toLowerCase() === names[1].toLowerCase())
+          fail("Use nomes diferentes.");
+        primary
+          .prepare("UPDATE profile_names SET first=?,second=? WHERE id=1")
+          .run(...names);
+        res.end(JSON.stringify(profileNames()));
+        return;
+      }
+      if (action !== "state") change(action, b, account, db);
+      const { data, revision } = ledger(db);
       if (
         action !== "state" ||
         b.revision !== revision ||
@@ -570,7 +643,9 @@ const server = http.createServer(async (req, res) => {
             revision,
             email: account.email,
             role: account.role,
-            vendors: account.role === "adminvendas" ? vendors() : [],
+            managerEmail:
+              account.role === "geral" ? managerEmail(db) : undefined,
+            vendors: account.role === "adminvendas" ? vendors(db) : [],
           }),
         );
         return;

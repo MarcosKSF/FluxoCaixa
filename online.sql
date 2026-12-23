@@ -22,6 +22,9 @@ create table if not exists shalom.attempts(ip text primary key, until_ts timesta
 create table if not exists shalom.recovery(
  code_hash text primary key, created timestamptz not null default now()
 );
+-- Nomes públicos do seletor de login, compartilhados pelos dois perfis.
+create table if not exists shalom.profile_names(id int primary key, first_name text not null, second_name text not null);
+insert into shalom.profile_names values(1,'Perfil 1','Perfil 2') on conflict do nothing;
 create or replace function public.shalom_api(action text, body jsonb, session_key text, client_ip text)
 returns jsonb language plpgsql security definer set search_path=pg_catalog,shalom,extensions as $$
 declare
@@ -29,8 +32,12 @@ declare
  actor accounts%rowtype; p products%rowtype; rev bigint; qty bigint; amount bigint;
  addr text:=lower(trim(body->>'email')); pw text:=body->>'password';
  product text:=trim(body->>'name'); e jsonb:=body->'entry'; tries int;
+ first_label text; second_label text;
  sid text:=encode(digest(session_key,'sha256'),'hex');
 begin
+ if action='profiles' then
+  return (select jsonb_build_object('first',first_name,'second',second_name) from shalom.profile_names where id=1);
+ end if;
  if action='recover' then
   -- O Worker gera o segredo. A API pública nunca recebe o código de volta.
   if addr is distinct from 'admin@exemplo.com' then return '{}'::jsonb; end if;
@@ -77,6 +84,15 @@ begin
  select a.* into actor from sessions s join accounts a on a.id=s.account
   where s.token_hash=sid and s.expires>now();
  if actor.id is null then return jsonb_build_object('status',401,'error','Entre novamente.'); end if;
+ if action='renameProfiles' then
+  if actor.role<>'geral' then return jsonb_build_object('status',403,'error','Acesso negado.'); end if;
+  if jsonb_typeof(body->'first') is distinct from 'string' or jsonb_typeof(body->'second') is distinct from 'string' then raise exception 'Informe os dois nomes.'; end if;
+  first_label:=trim(regexp_replace(body->>'first','[[:space:]]+',' ','g'));
+  second_label:=trim(regexp_replace(body->>'second','[[:space:]]+',' ','g'));
+  if length(first_label) not between 1 and 40 or length(second_label) not between 1 and 40 or lower(first_label)=lower(second_label) then raise exception 'Use nomes diferentes com até 40 caracteres.'; end if;
+  update shalom.profile_names set first_name=first_label,second_name=second_label where id=1;
+  return jsonb_build_object('first',first_label,'second',second_label);
+ end if;
  select revision into rev from version where id=1;
  -- A consulta periódica devolve o histórico somente quando a revisão ou a conta mudou.
  if action='state' then
@@ -128,21 +144,32 @@ begin
    raise exception 'Use exatamente 4 dígitos.';
   end if;
   if action='password' then
-   addr:='adminvendas@exemplo.com';
-   insert into accounts(email,role,password_hash) values(addr,'adminvendas',crypt(pw,gen_salt('bf',10)))
-    on conflict(email) do update set password_hash=excluded.password_hash;
+   -- A troca do e-mail mantém a conta e o histórico da equipe deste perfil.
+   if not (body ? 'email') then
+    addr:=coalesce((select email from accounts where role='adminvendas'),'adminvendas@exemplo.com');
+   end if;
+   if addr is null or addr='admin@exemplo.com' or length(addr)>180
+    or addr !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$'
+    or exists(select from accounts where email=addr and role<>'adminvendas') then
+    raise exception 'Use um e-mail válido e disponível.';
+   end if;
+   update accounts set email=addr,password_hash=crypt(pw,gen_salt('bf',10)) where role='adminvendas';
+   if not found then
+    insert into accounts(email,role,password_hash) values(addr,'adminvendas',crypt(pw,gen_salt('bf',10)));
+   end if;
   elsif action='resetVendor' then
    update accounts set password_hash=crypt(pw,gen_salt('bf',10)) where email=addr and role='vendedor';
    if not found then raise exception 'Vendedor inválido.'; end if;
   else
    if (select count(*) from accounts where role='vendedor')>=5 then raise exception 'Limite de cinco vendedores atingido.'; end if;
-   if addr is null or addr !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' or length(addr)>180 or exists(select from accounts where email=addr) then raise exception 'E-mail inválido ou já utilizado.'; end if;
+   if addr is null or addr in ('admin@exemplo.com','adminvendas@exemplo.com') or addr !~ '^[^@[:space:]]+@[^@[:space:]]+[.][^@[:space:]]+$' or length(addr)>180 or exists(select from accounts where email=addr) then raise exception 'E-mail inválido ou já utilizado.'; end if;
    insert into accounts(email,role,password_hash) values(addr,'vendedor',crypt(pw,gen_salt('bf',10)));
   end if;
   delete from sessions where account=(select id from accounts where email=addr);
  else return jsonb_build_object('status',403,'error','Acesso negado.'); end if;
  if action<>'state' then update version set revision=revision+1 where id=1 returning revision into rev; end if;
  return jsonb_build_object('role',actor.role,'email',actor.email,'revision',rev,
+ 'managerEmail',case when actor.role='geral' then (select email from accounts where role='adminvendas') end,
  'vendors',case when actor.role='adminvendas' then coalesce((select jsonb_agg(jsonb_build_object('email',email)) from accounts where role='vendedor'),'[]') else '[]'::jsonb end,
  'state',jsonb_build_object('products',coalesce((select jsonb_agg(to_jsonb(t) order by t.name) from products t),'[]'),
  'entries',coalesce((select jsonb_agg(item||jsonb_build_object('id',id) order by created desc) from entries

@@ -502,3 +502,48 @@ h1 {
 #stockName:read-only {
   background: #f0f5fc;
 }
+
+.eventBar:not([hidden]) {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.35rem;
+  margin: 0.5rem 0;
+}
+.eventBar button {
+  background: #edf0f4;
+  color: #334155;
+  border-radius: 2rem;
+  padding: 0.6rem 1.2rem;
+}
+.eventBar button[aria-pressed="true"] {
+  background: #126053;
+  color: white;
+}
+.eventBar button:last-child[aria-pressed="true"] {
+  background: #603b94;
+}
+
+#eventAccess {
+  width: 100%;
+  padding: 0.7rem;
+  border-radius: 0.6rem;
+  font: inherit;
+  color: inherit;
+  background: white;
+  border: 1px solid #b5c2cc;
+}
+
+.eventBar:not([hidden]) {
+  flex-wrap: wrap;
+}
+.eventBar button,
+#identity,
+#managerTitle,
+#count {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#profileNames {
+  margin-bottom: 1rem;
+}

@@ -19,7 +19,12 @@
           alt="Comunidade Católica Shalom"
         />
         <h2>Gestão financeira</h2>
-        <p>Entre para acessar o sistema.</p>
+        <label
+          >Perfil do evento<select id="eventAccess">
+            <option value="1">Perfil 1</option>
+            <option value="2">Perfil 2</option>
+          </select></label
+        >
         <label
           >E-mail<input
             type="email"
@@ -196,12 +201,32 @@
         <section id="users" hidden>
           <h2>Acessos</h2>
           <article id="general">
-            <h3>Senha do AdminVendas</h3>
+            <h3>Nomes dos perfis</h3>
             <p>
-              adminvendas@exemplo.com · Ao salvar, as sessões desse perfil serão
-              encerradas.
+              Os nomes aparecem na tela de login e no menu. Renomear mantém os
+              dados e as equipes de cada perfil.
             </p>
+            <form id="profileNames" class="trade">
+              <label
+                >Perfil 1<input name="first" maxlength="40" required
+              /></label>
+              <label
+                >Perfil 2<input name="second" maxlength="40" required
+              /></label>
+              <button disabled>Salvar nomes</button>
+            </form>
+            <p id="nameStatus" role="status"></p>
+            <h3 id="managerTitle">Admin de Vendas</h3>
+            <p id="managerInfo"></p>
             <form id="password" class="trade">
+              <label
+                >E-mail do Admin de Vendas<input
+                  name="email"
+                  type="email"
+                  maxlength="180"
+                  autocomplete="off"
+                  required
+              /></label>
               <label
                 >Nova senha (4 dígitos)<input
                   type="password"
@@ -212,7 +237,7 @@
                   maxlength="4"
                   autocomplete="new-password"
                   required /></label
-              ><button>Definir senha</button>
+              ><button>Salvar acesso</button>
             </form>
           </article>
           <article id="team">

@@ -4,11 +4,53 @@ function $<T extends HTMLElement = HTMLElement>(selector: string): T {
 }
 const input = (id: string) => $<HTMLInputElement>(id);
 
+// A aba mantém o evento da URL mesmo quando outra aba faz login.
+const eventAccess = $<HTMLSelectElement>("#eventAccess");
+const eventNumber = new URLSearchParams(location.search).get("evento") ?? "1";
+let apiRoot = "/api/";
+if (eventAccess) {
+  if (!["1", "2"].includes(eventNumber)) {
+    location.replace("?evento=1");
+    throw Error("Evento inválido");
+  }
+  if (eventNumber === "2") apiRoot = "/api/evento2/";
+  document.title = "Perfil " + eventNumber + " | Gestão financeira";
+  eventAccess.value = eventNumber;
+  eventAccess.onchange = () => location.replace("?evento=" + eventAccess.value);
+  window.addEventListener("pageshow", () => {
+    eventAccess.value = eventNumber;
+  });
+  const bar = document.createElement("div");
+  bar.className = "eventBar";
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", "Perfil do evento");
+  for (const number of ["1", "2"]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = "Perfil " + number;
+    button.setAttribute("aria-pressed", String(number === eventNumber));
+    button.onclick = () => {
+      if (number === eventNumber || role !== "geral" || busy || submitting)
+        return;
+      if (
+        (cart.size || editingSale || draft) &&
+        !confirm("Descartar a comanda em edição e trocar de perfil?")
+      )
+        return;
+      // Reiniciar a página descarta o estado e as consultas do perfil anterior.
+      location.replace("?evento=" + number);
+    };
+    bar.append(button);
+  }
+  $("#identity").before(bar);
+}
+
 const money = (cents: number) =>
   (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 type Role = "geral" | "adminvendas" | "vendedor";
 type Page = "admin" | "cash" | "expenses" | "stock" | "sales" | "accounts";
 type View = {
+  managerEmail?: string | null;
   resetRequired?: boolean;
   role: Role;
   email: string;
@@ -48,8 +90,8 @@ function navigate(page: Page) {
   $<HTMLSelectElement>("#filter").value = "0";
   if (!$("#finance").hidden) renderFinance();
 }
-async function api(action: string, data: object): Promise<View> {
-  const response = await fetch("/api/" + action, {
+async function api<T = View>(action: string, data: object): Promise<T> {
+  const response = await fetch(apiRoot + action, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
@@ -63,6 +105,43 @@ async function api(action: string, data: object): Promise<View> {
   if (!response.ok) throw Error(result.error);
   return result;
 }
+type ProfileNames = { first: string; second: string };
+let activeName = "Perfil " + eventNumber;
+const namesForm = $<HTMLFormElement>("#profileNames");
+const saveNames = $<HTMLButtonElement>("#profileNames button");
+// O nome é apenas um rótulo. A rota e as permissões usam o número fixo do perfil.
+function showNames(names: ProfileNames) {
+  const labels = [names.first, names.second];
+  activeName = labels[Number(eventNumber) - 1];
+  document.title = activeName + " | Gestão financeira";
+  labels.forEach((label, i) => {
+    eventAccess.options[i].textContent = label;
+    $(".eventBar").children[i].textContent = label;
+  });
+  input("#profileNames [name=first]").value = names.first;
+  input("#profileNames [name=second]").value = names.second;
+  $("#managerTitle").textContent = "Admin de Vendas · " + activeName;
+  saveNames.disabled = false;
+}
+namesForm.onsubmit = async (e) => {
+  e.preventDefault();
+  if (role !== "geral" || busy) return;
+  busy = true;
+  saveNames.disabled = true;
+  try {
+    const fields = Object.fromEntries(new FormData(namesForm));
+    showNames(await api<ProfileNames>("renameProfiles", fields));
+    $("#nameStatus").textContent = "Nomes salvos.";
+  } catch (err) {
+    $("#nameStatus").textContent = (err as Error).message;
+  } finally {
+    busy = false;
+    saveNames.disabled = false;
+  }
+};
+namesForm.oninput = () => {
+  $("#nameStatus").textContent = "";
+};
 // Uma consulta iniciada antes da venda pode terminar depois dela.
 function applyState(view: View) {
   $("#sync").textContent = "";
@@ -76,14 +155,33 @@ function applyState(view: View) {
   email = view.email;
   revision = view.revision;
   role = view.role;
+  if (eventAccess) $(".eventBar").hidden = role !== "geral";
   state = view.state;
   $("#identity").textContent =
     { geral: "Admin Geral", adminvendas: "AdminVendas", vendedor: "Vendedor" }[
       role
     ] +
     " · " +
-    email;
+    email +
+    (role !== "geral" ? " · " + activeName : "");
   $("#general").hidden = role !== "geral";
+  if (role === "geral") {
+    const field = input("#password [name=email]");
+    const current = view.managerEmail || "";
+    if (first || field.defaultValue !== current) {
+      field.defaultValue = current;
+      field.value = current;
+    }
+    $("#managerTitle").textContent = "Admin de Vendas · " + activeName;
+    $("#managerInfo").textContent = current
+      ? "Conta atual: " +
+        current +
+        ". Salvar encerra as sessões deste Admin de Vendas."
+      : "Crie a conta que vai gerenciar os vendedores deste perfil.";
+    $("#password button").textContent = current
+      ? "Atualizar acesso"
+      : "Criar Admin de Vendas";
+  }
   $("#team").hidden = role !== "adminvendas";
   $("#login").hidden = true;
   $("#panel").hidden = false;
@@ -92,7 +190,8 @@ function applyState(view: View) {
   if (!$("#bills").hidden) renderBills();
   renderTrade();
   $("#vendors").replaceChildren();
-  $("#count").textContent = "Vendedores · " + view.vendors.length + " de 5";
+  $("#count").textContent =
+    activeName + " · Vendedores · " + view.vendors.length + " de 5";
   $("#create").hidden = view.vendors.length >= 5;
   for (const v of view.vendors) {
     const row = document.createElement("div");
@@ -156,7 +255,7 @@ for (const action of ["create", "password", "resetVendor"]) {
         action,
         Object.fromEntries(new FormData(form)),
         action === "password"
-          ? "Senha do AdminVendas atualizada."
+          ? "Acesso do Admin de Vendas salvo em " + activeName + "."
           : action === "create"
             ? "Vendedor criado."
             : "Senha do vendedor atualizada.",
@@ -720,6 +819,7 @@ $("#access").onsubmit = async (e) => {
     }
     resetMode(false);
     form.reset();
+    eventAccess.value = eventNumber;
     $("#error").textContent = "";
     applyState(await api("state", {}));
   } catch (err) {
@@ -740,7 +840,13 @@ if (location.protocol === "file:") {
   $("#access button").setAttribute("disabled", "");
   $("#recover").hidden = true;
 } else {
-  refresh();
+  api<ProfileNames>("profiles", {})
+    .then(showNames)
+    .catch(() => {
+      $("#nameStatus").textContent =
+        "Não foi possível carregar os nomes. Recarregue a página.";
+    })
+    .finally(refresh);
   setInterval(() => {
     if (email) refresh();
   }, 2000);
@@ -782,6 +888,7 @@ $("#exportCsv").onclick = () => {
     new Blob([cashCsv(entries)], { type: "text/csv;charset=utf-8" }),
   );
   link.download =
+    (eventAccess ? "perfil-" + eventNumber + "_" : "") +
     "fluxo-caixa_" +
     (fromDate.value || "inicio") +
     "_a_" +

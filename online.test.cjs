@@ -365,6 +365,94 @@ async function test() {
     401,
   );
   await web("login", { email, password: "nova-123456789" });
+  await db.exec(require("./evento2.cjs"));
+  const second = async (action, body, token) =>
+    (
+      await db.query("select public.shalom2_expenses($1,$2,$3,'ip') as data", [
+        action,
+        JSON.stringify(body),
+        token,
+      ])
+    ).rows[0].data;
+  const first = await api(
+    "login",
+    { email, password: "nova-123456789" },
+    "first",
+  );
+  assert.equal(first.status, undefined);
+  assert.equal((await second("state", {}, "first")).role, "geral");
+  await api("login", { email: "adminvendas@exemplo.com", password }, "limited");
+  assert.equal((await api("state", {}, "limited")).role, "adminvendas");
+  assert.equal((await second("state", {}, "limited")).status, 401);
+  await second("login", { email, password: "nova-123456789" }, "second");
+  assert.equal((await api("state", {}, "second")).role, "geral");
+  const firstSnapshot = await api("state", {}, "first");
+  assert.deepEqual((await second("state", {}, "second")).state.entries, []);
+  await second(
+    "receive",
+    { name: "Exclusivo", price: 300, quantity: 4 },
+    "second",
+  );
+  assert.equal(
+    (await second("state", {}, "second")).state.products[0].stock,
+    4,
+  );
+  assert.deepEqual(await api("state", {}, "first"), firstSnapshot);
+  await second(
+    "password",
+    { email: "equipe2@teste.com", password: "5721" },
+    "first",
+  );
+  await second(
+    "login",
+    { email: "equipe2@teste.com", password: "5721" },
+    "team2",
+  );
+  assert.equal((await second("state", {}, "team2")).role, "adminvendas");
+  assert.equal((await api("state", {}, "team2")).status, 401);
+  const seller2 = { email: "sub@teste.com", password: "9301" };
+  await second("create", seller2, "team2");
+  await second("login", seller2, "sub2");
+  assert.equal((await second("state", {}, "sub2")).role, "vendedor");
+  assert.equal((await api("state", {}, "sub2")).status, 401);
+  await assert.rejects(second("password", seller2, "first"), /disponível/);
+  await second(
+    "password",
+    { email: "novo@teste.com", password: "2041" },
+    "first",
+  );
+  assert.equal((await second("state", {}, "team2")).status, 401);
+  assert.equal(
+    (await second("state", {}, "first")).managerEmail,
+    "novo@teste.com",
+  );
+  await second("logout", {}, "second");
+  assert.equal((await api("state", {}, "second")).status, 401);
+  assert.equal((await second("state", {}, "second")).status, 401);
+  const names = { first: "São João", second: "Natal" };
+  assert.equal((await api("renameProfiles", names, "limited")).status, 403);
+  await assert.rejects(
+    api("renameProfiles", { first: "A", second: "a" }, "first"),
+    /diferentes/,
+  );
+  assert.equal((await second("renameProfiles", names, "sub2")).status, 403);
+  await assert.rejects(
+    api("renameProfiles", { first: "A".repeat(41), second: "B" }, "first"),
+    /40 caracteres/,
+  );
+  await api("renameProfiles", names, "first");
+  assert.deepEqual(await second("profiles", {}, ""), names);
+  assert.deepEqual(await api("profiles", {}, ""), names);
+  await api(
+    "renameProfiles",
+    { first: "Perfil 1", second: "Perfil 2" },
+    "first",
+  );
+  if (process.env.TEST_EVENT_BROWSER === "1")
+    await require("./event-browser.cjs")(db, worker);
+  console.log(
+    "OK Eventos independentes: contas, sessões, estoque e lançamentos",
+  );
   console.log(
     "OK PostgreSQL e Worker: permissões, venda, recuperação e expiração",
   );

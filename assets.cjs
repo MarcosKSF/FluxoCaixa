@@ -9,13 +9,7 @@ const files = [
   "ressuscitado.jpg",
 ];
 for (const file of files) fs.copyFileSync(file, dir + "/" + file);
-const html = fs
-  .readFileSync("index.html", "utf8")
-  .replace(
-    "Entre para acessar o sistema.",
-    "Ambiente de testes · Use apenas dados fictícios.",
-  );
-fs.writeFileSync(dir + "/index.html", html);
+fs.copyFileSync("index.html", dir + "/index.html");
 fs.writeFileSync(
   dir + "/_headers",
   "/*\n  X-Robots-Tag: noindex\n  X-Frame-Options: DENY\n  Content-Security-Policy: default-src 'self'; frame-ancestors 'none'; base-uri 'none'\n",

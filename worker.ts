@@ -22,9 +22,15 @@ export default {
       request.headers.get("content-type") !== "application/json"
     )
       return json({ error: "Acesso negado." }, 403);
-    const action = url.pathname.slice(5);
+    // Somente rotas fixas escolhem o evento. O corpo nunca define o schema.
+    const second = url.pathname.startsWith("/api/evento2/");
+    const prefix = second ? "/api/evento2/" : "/api/";
+    const action = url.pathname.slice(prefix.length);
+    const cookieName = "__Host-caixa";
     if (
       ![
+        "profiles",
+        "renameProfiles",
         "login",
         "recover",
         "logout",
@@ -51,8 +57,15 @@ export default {
       return json({ error: "Operação indisponível." }, 404);
     const cookie = request.headers
       .get("cookie")
-      ?.match(/(?:^|; *)__Host-caixa=([a-f0-9]{64})/)?.[1];
-    if (!cookie && action !== "login" && action !== "recover")
+      ?.match(
+        new RegExp("(?:^|; *)" + cookieName + "=([a-f0-9]{64})(?:;|$)"),
+      )?.[1];
+    if (
+      !cookie &&
+      action !== "profiles" &&
+      action !== "login" &&
+      action !== "recover"
+    )
       return json({ error: "Entre novamente." }, 401);
     if (!env.SUPABASE_KEY)
       return json({ error: "Ambiente em configuração." }, 503);
@@ -88,14 +101,17 @@ export default {
       const response = await fetch(
         env.SUPABASE_URL +
           "/rest/v1/rpc/" +
-          (saleOperation ? "shalom_checkout" : "shalom_expenses"),
+          (second && action !== "profiles" && action !== "renameProfiles"
+            ? "shalom2_"
+            : "shalom_") +
+          (saleOperation ? "checkout" : "expenses"),
         {
           method: "POST",
           headers: auth,
           body: JSON.stringify({
             action: saleOperation ? undefined : action,
             body: saleOperation ? { ...body, operation: action } : body,
-            session_key: key,
+            session_key: key ?? "",
             client_ip: request.headers.get("CF-Connecting-IP") || "unknown",
           }),
         },
@@ -129,7 +145,7 @@ export default {
             body: JSON.stringify({
               from: env.RECOVERY_FROM || "onboarding@resend.dev",
               to: ["maceio@comshalom.org"],
-              subject: "Shalom · Recuperação do Admin Geral online",
+              subject: "Shalom · Recuperação do Admin Geral",
               text:
                 "Senha temporária do sistema online: " +
                 key +
@@ -149,7 +165,8 @@ export default {
       if (action === "login" || action === "logout")
         headers.set(
           "Set-Cookie",
-          "__Host-caixa=" +
+          cookieName +
+            "=" +
             key +
             "; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=" +
             (action === "login" ? 28800 : 0),
